@@ -2,6 +2,8 @@ name: Signed upgrade verification
 on:
   push:
     branches: [distribution/phone-1.0.6]
+name: Android checks
+on: [pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
