@@ -3,14 +3,14 @@ plugins {
 }
 
 android {
-    namespace 'com.hafizm.extradialer'
+    namespace 'hafiz.secretary.phone'
     compileSdk 35
     defaultConfig {
-        applicationId 'com.hafizm.extradialer'
+        applicationId 'hafiz.secretary.phone'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '1.0.0'
+        versionCode 7
+        versionName '1.0.6'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     testOptions { unitTests.includeAndroidResources = true }
