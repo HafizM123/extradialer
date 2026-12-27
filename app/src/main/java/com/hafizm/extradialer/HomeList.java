@@ -5,6 +5,7 @@ import static com.hafizm.extradialer.Directory.Entry;
 import static com.hafizm.extradialer.Directory.Recent;
 import static com.hafizm.extradialer.Page.*;
 
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
@@ -26,7 +27,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -134,13 +137,14 @@ final class HomeList extends BaseAdapter {
             return title;
         });
         if (!a.granted(READ_CONTACTS)) { access(); return; }
+        Map<Long, List<Entry>> groups = new LinkedHashMap<>();
+        List<Entry> frequent = new ArrayList<>();
         Set<Long> seen = new HashSet<>();
-        List<Entry> favorites = new ArrayList<>(), frequent = new ArrayList<>();
         for (Entry e : a.data.contacts) {
-            if (!seen.add(e.id)) continue;
-            if (e.starred) favorites.add(e);
-            else if (a.data.frequency.containsKey(e.id)) frequent.add(e);
+            if (e.starred) groups.computeIfAbsent(e.id, id -> new ArrayList<>()).add(e);
+            else if (a.data.frequency.containsKey(e.id) && seen.add(e.id)) frequent.add(e);
         }
+        List<List<Entry>> favorites = new ArrayList<>(groups.values());
         if (favorites.isEmpty())
             items.add(() -> prompt(R.drawable.ic_star_border, "Your favorite people",
                     "Add contacts here for one-tap calling.", "Add favorite", a::pickFavorite));
@@ -156,7 +160,7 @@ final class HomeList extends BaseAdapter {
         }
     }
 
-    private View favoriteRow(List<Entry> favorites, int start) {
+    private View favoriteRow(List<List<Entry>> favorites, int start) {
         LinearLayout line = a.row();
         a.pad(line, 0, 4);
         for (int j = 0; j < 3; j++) {
@@ -166,17 +170,38 @@ final class HomeList extends BaseAdapter {
             lp.setMargins(a.dp(j == 0 ? 0 : 6), 0, a.dp(j == 2 ? 0 : 6), 0);
             line.addView(tile, lp);
             if (start + j >= favorites.size()) continue;
-            Entry e = favorites.get(start + j);
+            List<Entry> choices = favorites.get(start + j);
+            Entry e = choices.stream().filter(item -> item.preferred).findFirst().orElse(choices.get(0));
+            boolean ask = choices.size() > 1 && !e.preferred;
+            String label = ask ? "Choose number" : e.label;
             a.pad(tile, 6, 12);
             tile.addView(avatar(e, 64, false, false), a.size(64, 64));
             tile.addView(new View(a), a.size(1, 8));
             tile.addView(a.center(e.name, 14, a.ink, true), a.size(FILL, WRAP));
-            tile.addView(a.center(e.label, 12, a.soft, true), a.size(FILL, WRAP));
-            tile.setContentDescription("Call " + e.name + ", " + e.label);
-            a.tap(tile, a.card, 24, () -> a.place(e.number));
-            tile.setOnLongClickListener(v -> { a.details(e, null); return true; });
+            tile.addView(a.center(label, 12, a.soft, true), a.size(FILL, WRAP));
+            tile.setContentDescription("Call " + e.name + ", " + label);
+            a.tap(tile, a.card, 24, () -> {
+                if (ask) chooseNumber(choices, false);
+                else a.place(e.number);
+            });
+            tile.setOnLongClickListener(v -> {
+                if (choices.size() > 1) chooseNumber(choices, true);
+                else a.details(e, null);
+                return true;
+            });
         }
         return line;
+    }
+
+    private void chooseNumber(List<Entry> choices, boolean details) {
+        String[] labels = choices.stream().map(e -> e.label + " · " + a.data.format(e.number))
+                .toArray(String[]::new);
+        new AlertDialog.Builder(a).setTitle(choices.get(0).name)
+                .setItems(labels, (dialog, index) -> {
+                    Entry selected = choices.get(index);
+                    if (details) a.details(selected, null);
+                    else a.place(selected.number);
+                }).setNegativeButton("Cancel", null).show();
     }
 
     private void recents() {
@@ -186,6 +211,10 @@ final class HomeList extends BaseAdapter {
                     "Set as default", a::setup));
             return;
         }
+        Intent settings = a.alertSettings();
+        if (settings != null)
+            items.add(() -> a.button(R.drawable.ic_call, "Review incoming call alerts",
+                    a.dangerBg, a.danger, () -> a.launch(settings)));
         if (!a.canReadCalls()) {
             items.add(() -> prompt(R.drawable.ic_schedule, "Show recent calls",
                     "Allow call history access to see your calls here.", "Allow access", a::setup));
@@ -193,6 +222,7 @@ final class HomeList extends BaseAdapter {
         }
         if (a.data.callsFailed) { message("Couldn’t read call history"); return; }
         LocalDate today = LocalDate.now(), previous = null;
+        int before = items.size();
         for (Recent call : a.data.recents) {
             boolean spam = a.flagged(call.entry.number) || call.type == Calls.BLOCKED_TYPE;
             if (a.filter == 1 && call.type != Calls.MISSED_TYPE || a.filter == 2 && !spam) continue;
@@ -205,7 +235,7 @@ final class HomeList extends BaseAdapter {
             }
             items.add(() -> recent(call, spam));
         }
-        if (items.isEmpty()) {
+        if (items.size() == before) {
             String[] labels = {"No recent calls", "No missed calls", "No spam or blocked calls"};
             String[] body = {"Use the keypad to make your first call.", "You’re all caught up.",
                     "Numbers you mark as spam and blocked calls appear here."};
@@ -218,7 +248,8 @@ final class HomeList extends BaseAdapter {
         Entry e = call.entry;
         boolean missed = call.type == Calls.MISSED_TYPE;
         boolean outgoing = call.type == Calls.OUTGOING_TYPE;
-        LinearLayout row = entryBox(e, spam ? "Suspected spam" : e.name, missed || spam, spam);
+        String title = call.type == Calls.BLOCKED_TYPE ? "Blocked call" : spam ? "Marked as spam" : e.name;
+        LinearLayout row = entryBox(e, title, missed || spam, spam);
         LinearLayout info = (LinearLayout) row.getChildAt(1);
         LinearLayout detail = a.row();
         if (!spam) {

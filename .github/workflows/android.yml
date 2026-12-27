@@ -4,16 +4,24 @@ permissions:
   contents: read
 jobs:
   android:
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 30, 35]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Build Android test packages
+        if: matrix.api != 30
+        run: ./gradlew assembleDebug assembleDebugAndroidTest
       - name: Build and test
+        if: matrix.api == 30
         run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease
       - name: Allow Android emulator acceleration
         run: |
@@ -23,7 +31,7 @@ jobs:
       - name: Test Android system integrations
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
+          api-level: ${{ matrix.api }}
           arch: x86_64
           target: default
           disable-animations: true
@@ -31,7 +39,7 @@ jobs:
           script: bash tools/emulator-smoke.sh
       - name: Retain reports and rendered screens
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
-          name: android-reports
+          name: android-reports-${{ matrix.api }}
           path: app/build/reports/

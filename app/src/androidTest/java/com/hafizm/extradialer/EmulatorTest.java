@@ -82,7 +82,11 @@ public class EmulatorTest {
 
     @Test public void outgoingCallUsesEmulatedModemAndInCallService() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            scenario.onActivity(a -> a.place("5550102"));
+            scenario.onActivity(a -> {
+                a.dial("5550102");
+                DeviceTest.tapCall(a);
+                DeviceTest.tapCall(a);
+            });
             assertTrue(PhoneService.number(await(Call.STATE_ACTIVE)).endsWith("5550102"));
         } finally {
             disconnect();
@@ -95,7 +99,13 @@ public class EmulatorTest {
         while (SystemClock.elapsedRealtime() < deadline) {
             for (StatusBarNotification status : manager.getActiveNotifications()) {
                 Notification n = status.getNotification();
-                if (!Notification.CATEGORY_CALL.equals(n.category) || n.actions == null) continue;
+                if (!Notification.CATEGORY_CALL.equals(n.category)) continue;
+                if (Build.VERSION.SDK_INT >= 31) {
+                    PendingIntent action = n.extras.getParcelable("Answer".equals(label)
+                            ? Notification.EXTRA_ANSWER_INTENT : Notification.EXTRA_HANG_UP_INTENT);
+                    if (action != null) return action;
+                }
+                if (n.actions == null) continue;
                 for (Notification.Action a : n.actions) {
                     if (label.contentEquals(a.title)) return a.actionIntent;
                 }

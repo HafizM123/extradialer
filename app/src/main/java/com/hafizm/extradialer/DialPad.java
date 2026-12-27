@@ -17,7 +17,7 @@ final class DialPad extends ScrollView {
     private final MainActivity a;
     private final TextView display, sim;
     private final ImageView erase;
-    boolean open;
+    boolean open, invalid;
     String number = "";
 
     DialPad(MainActivity activity) {
@@ -37,10 +37,10 @@ final class DialPad extends ScrollView {
         display.setEllipsize(android.text.TextUtils.TruncateAt.START);
         display.setOnLongClickListener(v -> {
             ClipData clip = a.getSystemService(ClipboardManager.class).getPrimaryClip();
-            if (clip == null || clip.getItemCount() == 0) return true;
-            String value = Numbers.clean(clip.getItemAt(0).coerceToText(a).toString());
+            CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+            String value = Numbers.clean(text == null ? null : text.toString());
             if (Numbers.callable(value)) set(value);
-            else a.toast("No phone number to paste");
+            else reject();
             return true;
         });
         input.addView(display, a.grow(0, Page.FILL));
@@ -76,10 +76,22 @@ final class DialPad extends ScrollView {
 
     void updateSim() { sim.setText(a.simLabel()); }
 
+    void reject() {
+        set("");
+        invalid = true;
+        display.setTextColor(a.danger);
+        display.setText(R.string.check_number);
+        display.setContentDescription("Invalid number. Enter or paste a number");
+        a.toast("Check the phone number");
+    }
+
     void set(String value) {
+        a.cancelPendingCall();
+        invalid = false;
+        display.setTextColor(a.ink);
         number = value;
         display.setText(a.data.format(value));
-        display.setContentDescription(value);
+        display.setContentDescription(value.isEmpty() ? "Long press to paste a number" : value);
         erase.setVisibility(value.isEmpty() ? INVISIBLE : VISIBLE);
         if (open) a.refresh(true);
     }
@@ -94,6 +106,7 @@ final class DialPad extends ScrollView {
 
     private void call() {
         if (!number.isEmpty()) { a.place(number); return; }
+        if (invalid || !a.canReadCalls()) { a.toast("Enter a phone number"); return; }
         for (Directory.Recent r : a.data.recents) {
             if (r.type == android.provider.CallLog.Calls.OUTGOING_TYPE && !r.entry.number.isEmpty()) {
                 set(r.entry.number);

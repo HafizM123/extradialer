@@ -19,6 +19,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.provider.BlockedNumberContract.BlockedNumbers;
 import android.provider.CallLog.Calls;
 import android.provider.ContactsContract;
@@ -59,7 +60,9 @@ public final class MainActivity extends Page {
     private boolean resumed, picking;
     private String query = "", pendingNumber;
     private long pendingStar;
-    private boolean pendingValue;
+    private boolean pendingValue, awaitingCallPermission;
+    private String lastNumber;
+    private long lastCallAt;
     private EditText search;
     private ImageView leading, mic, overflow;
     private LinearLayout header, filters, nav, returnCall;
@@ -147,12 +150,14 @@ public final class MainActivity extends Page {
             tab = state.getInt("tab");
             filter = state.getInt("filter");
             picking = state.getBoolean("picking");
-            pendingNumber = state.getString("pending");
+            lastNumber = state.getString("lastNumber");
+            lastCallAt = state.getLong("lastCallAt");
             pendingStar = state.getLong("star");
             pendingValue = state.getBoolean("value");
             chosen = state.getParcelable("sim");
             pad.open = state.getBoolean("pad");
-            pad.set(state.getString("digits", ""));
+            if (state.getBoolean("invalid")) pad.reject();
+            else pad.set(state.getString("digits", ""));
             search.setText(state.getString("query", ""));
             refresh(false);
             list.setSelection(state.getInt("position"));
@@ -185,6 +190,7 @@ public final class MainActivity extends Page {
         search.setPadding(0, 0, 0, 0);
         search.addTextChangedListener(new TextWatcher() {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                cancelPendingCall();
                 query = s.toString().trim();
                 if (pad != null) refresh(true);
             }
@@ -192,7 +198,7 @@ public final class MainActivity extends Page {
             @Override public void afterTextChanged(Editable e) {}
         });
         search.setOnFocusChangeListener((v, focus) -> {
-            if (focus && pad.open) { pad.open = false; refresh(true); }
+            if (focus && pad.open) { cancelPendingCall(); pad.open = false; refresh(true); }
             updateSearch();
         });
         search.setOnEditorActionListener((v, action, e) -> { hideKeyboard(); return true; });
@@ -234,7 +240,10 @@ public final class MainActivity extends Page {
         b.putInt("tab", tab);
         b.putInt("filter", filter);
         b.putBoolean("picking", picking);
-        b.putString("pending", pendingNumber);
+        // A restored screen must never replay a request to place a call.
+        b.putString("lastNumber", lastNumber);
+        b.putLong("lastCallAt", lastCallAt);
+        b.putBoolean("invalid", pad.invalid);
         b.putLong("star", pendingStar);
         b.putBoolean("value", pendingValue);
         b.putParcelable("sim", chosen);
@@ -254,10 +263,11 @@ public final class MainActivity extends Page {
         Uri uri = intent.getData();
         if (Intent.ACTION_DIAL.equals(intent.getAction()) || uri != null && "tel".equals(uri.getScheme())) {
             String value = uri == null ? "" : uri.getSchemeSpecificPart();
-            String number = uri != null && uri.getFragment() != null ? "" : Numbers.clean(value);
-            if (uri != null && (uri.getFragment() != null || value != null && !value.trim().isEmpty() && number.isEmpty()))
-                toast("Check the phone number");
-            dial(number);
+            String number = Numbers.clean(value);
+            boolean invalid = uri != null && (!"tel".equals(uri.getScheme()) || uri.getFragment() != null
+                    || !uri.isOpaque() || !value.isEmpty() && !Numbers.callable(number));
+            dial(invalid ? "" : number);
+            if (invalid) pad.reject();
         } else {
             go(RECENTS);
             if (intent.getBooleanExtra("missed", false)) { filter = 1; refresh(true); }
@@ -267,6 +277,12 @@ public final class MainActivity extends Page {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        // Drop cached names, suggestions and redial data before an asynchronous reload.
+        if (!granted(READ_CONTACTS) && (!data.contacts.isEmpty() || data.me != null || !data.recents.isEmpty())
+                || !canReadCalls() && !data.recents.isEmpty()) {
+            data = new Directory(this);
+            refresh(false);
+        }
         if (granted(READ_CONTACTS)) observe(ContactsContract.AUTHORITY_URI);
         if (canReadCalls()) observe(Calls.CONTENT_URI);
         PhoneService.homeChanged = this::callBanner;
@@ -320,7 +336,12 @@ public final class MainActivity extends Page {
 
     int tab() { return tab; }
 
+    void cancelPendingCall() {
+        pendingNumber = null;
+    }
+
     void go(int target) {
+        cancelPendingCall();
         tab = target;
         picking = false;
         pad.open = false;
@@ -395,7 +416,7 @@ public final class MainActivity extends Page {
         }
         return super.onKeyDown(key, e);
     }
-boolean isDefault() {
+    boolean isDefault() {
         return telecom != null && getPackageName().equals(telecom.getDefaultDialerPackage());
     }
 
@@ -433,6 +454,21 @@ boolean isDefault() {
         }
     }
 
+    Intent alertSettings() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (!manager.areNotificationsEnabled())
+            return new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+        if (PhoneService.incomingChannelMuted(manager))
+            return new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, PhoneService.INCOMING);
+        if (Build.VERSION.SDK_INT >= 34 && !manager.canUseFullScreenIntent())
+            return new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                    Uri.parse("package:" + getPackageName()));
+        return null;
+    }
+
     private void settings() {
         launch(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
     }
@@ -458,8 +494,13 @@ boolean isDefault() {
         if (code == CALL) {
             String number = pendingNumber;
             pendingNumber = null;
-            if (granted(CALL_PHONE) && number != null) place(number);
-            else toast("Allow phone access to make a call");
+            awaitingCallPermission = false;
+            if (number != null && !isFinishing() && !isDestroyed()) {
+                if (names.length == 1 && CALL_PHONE.equals(names[0]) && grants.length == 1
+                        && grants[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        && granted(CALL_PHONE)) place(number);
+                else toast("Allow phone access to make a call");
+            }
         } else if (code == STAR && granted(WRITE_CONTACTS)) {
             star(pendingStar, pendingValue);
         } else if (code == SIM && granted(READ_PHONE_STATE)) {
@@ -510,11 +551,12 @@ boolean isDefault() {
         }
         try {
             List<PhoneAccountHandle> accounts = telecom.getCallCapablePhoneAccounts();
-            if (accounts.isEmpty()) { toast("No calling accounts available"); return; }
+            if (accounts.isEmpty() && chosen == null) { toast("No calling accounts available"); return; }
             String[] items = new String[accounts.size() + 1];
             items[0] = "System default";
             for (int i = 0; i < accounts.size(); i++) items[i + 1] = accountLabel(accounts.get(i));
             new AlertDialog.Builder(this).setTitle("Calling account").setItems(items, (dialog, index) -> {
+                cancelPendingCall();
                 chosen = index == 0 ? null : accounts.get(index - 1);
                 pad.updateSim();
             }).show();
@@ -529,7 +571,8 @@ boolean isDefault() {
     String simLabel() {
         if (telecom != null && granted(READ_PHONE_STATE)) {
             try {
-                if (chosen != null && !telecom.getCallCapablePhoneAccounts().contains(chosen)) chosen = null;
+                if (chosen != null && !telecom.getCallCapablePhoneAccounts().contains(chosen))
+                    return "Choose SIM";
                 PhoneAccountHandle handle = chosen != null ? chosen : telecom.getDefaultOutgoingPhoneAccount("tel");
                 if (handle != null) return accountLabel(handle);
             } catch (SecurityException ignored) {}
@@ -541,16 +584,42 @@ boolean isDefault() {
         boolean voicemail = "voicemail".equals(number);
         if (!voicemail && !Numbers.callable(number)) { toast("Check the phone number"); return; }
         if (telecom == null) { toast("This device can’t place calls"); return; }
-        if (checkSelfPermission(CALL_PHONE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        if (awaitingCallPermission) {
+            if (!number.equals(pendingNumber)) cancelPendingCall();
+            return;
+        }
+        if (!granted(CALL_PHONE)) {
+            awaitingCallPermission = true;
             pendingNumber = number;
             requestPermissions(new String[]{CALL_PHONE}, CALL);
             return;
         }
+        // Suppress a second tap while Telecom opens its UI. Other destinations stay available.
+        long now = SystemClock.elapsedRealtime();
+        if (number.equals(lastNumber) && now - lastCallAt < 1000) return;
         Bundle extras = new Bundle();
-        if (chosen != null) extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, chosen);
         try {
+            if (chosen != null) {
+                if (granted(READ_PHONE_STATE) && telecom.getCallCapablePhoneAccounts().contains(chosen)) {
+                    extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, chosen);
+                } else if (voicemail || !android.telephony.PhoneNumberUtils.isEmergencyNumber(number)) {
+                    // Never redirect an ordinary call, even on a second tap. Telecom routes emergencies.
+                    new AlertDialog.Builder(this).setTitle("Selected SIM unavailable")
+                            .setMessage("Choose another calling account, then tap Call again.")
+                            .setNegativeButton("Cancel", null)
+                            .setNeutralButton("System default", (d, w) -> {
+                                cancelPendingCall();
+                                chosen = null;
+                                pad.updateSim();
+                            })
+                            .setPositiveButton("Choose SIM", (d, w) -> chooseSim()).show();
+                    return;
+                }
+            }
             Uri uri = voicemail ? Uri.parse("voicemail:") : Uri.fromParts("tel", number, null);
             telecom.placeCall(uri, extras);
+            lastNumber = number;
+            lastCallAt = now;
         } catch (SecurityException denied) {
             toast("Allow phone access to make a call");
         } catch (RuntimeException unavailable) {
@@ -589,7 +658,8 @@ boolean isDefault() {
     }
 
     boolean flagged(String number) {
-        return !number.isEmpty() && flags.getBoolean(number, false);
+        return !number.isEmpty() && (flags.getBoolean(number, false)
+                || flags.getBoolean(data.flagKey(number), false));
     }
 
     void block(String number) {
@@ -641,8 +711,9 @@ boolean isDefault() {
                 boolean marked = flagged(number);
                 labels.add(marked ? "Unmark spam" : "Mark as spam on this device");
                 actions.add(() -> {
-                    if (marked) flags.edit().remove(number).apply();
-                    else flags.edit().putBoolean(number, true).apply();
+                    String key = data.flagKey(number);
+                    if (marked) flags.edit().remove(number).remove(key).apply();
+                    else flags.edit().putBoolean(key, true).apply();
                     refresh(false);
                 });
                 if (call.type != Calls.BLOCKED_TYPE) {

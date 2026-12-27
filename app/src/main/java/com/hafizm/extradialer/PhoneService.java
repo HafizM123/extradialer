@@ -24,7 +24,7 @@ import java.util.UUID;
 // Telecom owns each call. The service, receivers and activities run on the main thread.
 public final class PhoneService extends InCallService {
     private static final int ONGOING_ID = 41, INCOMING_ID = 43;
-    private static final String INCOMING = "incoming", ONGOING = "ongoing";
+    static final String INCOMING = "incoming", ONGOING = "ongoing";
     private final Map<Call, String> calls = new LinkedHashMap<>();
     private static PhoneService instance;
     static Runnable homeChanged, screenChanged;
@@ -139,12 +139,19 @@ public final class PhoneService extends InCallService {
         nm.createNotificationChannel(new NotificationChannel(ONGOING, "Ongoing calls", NotificationManager.IMPORTANCE_LOW));
     }
 
+    static boolean incomingChannelMuted(NotificationManager manager) {
+        NotificationChannel channel = manager.getNotificationChannel(INCOMING);
+        return channel != null && channel.getImportance() < NotificationManager.IMPORTANCE_HIGH;
+    }
+
     @Override public void onCallAdded(Call call) {
         calls.put(call, UUID.randomUUID().toString());
         call.registerCallback(callback);
         audio = getCallAudioState();
         update();
-        if (call == current() && (!ringing(call) || !getSystemService(NotificationManager.class).areNotificationsEnabled()))
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (call == current() && (!ringing(call) || !manager.areNotificationsEnabled()
+                || incomingChannelMuted(manager)))
             onBringToForeground(false);
     }
 

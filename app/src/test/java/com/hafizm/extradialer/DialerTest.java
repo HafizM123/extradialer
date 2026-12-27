@@ -42,7 +42,7 @@ import java.util.List;
 public class DialerTest {
     private final Application app = RuntimeEnvironment.getApplication();
 
-    private static View find(View v, String label) {
+    static View find(View v, String label) {
         if (v.getVisibility() != View.VISIBLE) return null;
         if (label.equals(v.getContentDescription()) || v instanceof TextView
                 && label.equals(((TextView) v).getText().toString())) return v;
@@ -55,11 +55,138 @@ public class DialerTest {
         return null;
     }
 
-    private static void click(MainActivity a, String label) {
+    static void click(android.app.Activity a, String label) {
         View view = find(a.getWindow().getDecorView(), label);
         assertNotNull(label, view);
         while (!view.isClickable()) view = (View) view.getParent();
         assertTrue(view.performClick());
+    }
+
+    @Test public void doubleTapShouldSubmitOneRequest() {
+        shadowOf(app).grantPermissions(CALL_PHONE);
+        try (var controller = Robolectric.buildActivity(MainActivity.class, new Intent(Intent.ACTION_DIAL, Uri.parse("tel:5550101"))).setup()) {
+            MainActivity a = controller.get();
+            ShadowTelecomManager telecom = shadowOf(a.getSystemService(TelecomManager.class));
+            click(a, "Call");
+            click(a, "Call");
+            assertEquals("Telecom requests", 1, telecom.getAllOutgoingCalls().size());
+        }
+    }
+
+    @Test public void supersededPermissionRequestShouldNotCallPreviousNumber() {
+        shadowOf(app).denyPermissions(CALL_PHONE);
+        try (var controller = Robolectric.buildActivity(MainActivity.class, new Intent(Intent.ACTION_DIAL, Uri.parse("tel:5550101"))).setup()) {
+            MainActivity a = controller.get();
+            click(a, "Call");
+            var request = shadowOf(a).getLastRequestedPermission();
+            a.onNewIntent(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:5550102")));
+            assertNotNull(find(a.getWindow().getDecorView(),"5550102"));
+            shadowOf(app).grantPermissions(CALL_PHONE);
+            a.onRequestPermissionsResult(request.requestCode, request.requestedPermissions, new int[]{0});
+            var calls = shadowOf(a.getSystemService(TelecomManager.class)).getAllOutgoingCalls();
+            if (!calls.isEmpty()) fail("Superseded call request");
+            click(a, "Call");
+            assertEquals("5550102", shadowOf(a.getSystemService(TelecomManager.class))
+                    .getOnlyOutgoingCall().address.getSchemeSpecificPart());
+        }
+    }
+
+    @Test public void invalidPasteShouldNotLeaveOldTargetArmed() {
+        shadowOf(app).grantPermissions(CALL_PHONE);
+        try (var controller = Robolectric.buildActivity(MainActivity.class, new Intent(Intent.ACTION_DIAL, Uri.parse("tel:5550101"))).setup()) {
+            MainActivity a = controller.get();
+            a.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("test","555-0102 ext 5"));
+            assertTrue(find(a.getWindow().getDecorView(), "5550101").performLongClick());
+            click(a, "Call");
+            var attempts = shadowOf(a.getSystemService(TelecomManager.class)).getAllOutgoingCalls();
+            assertTrue(attempts.isEmpty());
+            a.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
+                    android.content.ClipData.newPlainText("test", "555-0102"));
+            assertTrue(find(a.getWindow().getDecorView(), "Check number").performLongClick());
+            click(a, "Call");
+            assertEquals("5550102", shadowOf(a.getSystemService(TelecomManager.class))
+                    .getOnlyOutgoingCall().address.getSchemeSpecificPart());
+        }
+    }
+
+    @Test public void invalidLinkShouldNotDialPreviousNumber() {
+        shadowOf(app).grantPermissions(CALL_PHONE);
+        try (var controller = Robolectric.buildActivity(MainActivity.class, new Intent(Intent.ACTION_DIAL, Uri.parse("tel:5550101"))).setup()) {
+            MainActivity a = controller.get();
+            a.onNewIntent(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:5550102#9")));
+            click(a, "Call");
+            assertTrue(shadowOf(a.getSystemService(TelecomManager.class)).getAllOutgoingCalls().isEmpty());
+        }
+    }
+
+    @Test public void unchangedGrantCallsOnceAndAllowsLaterRetry() {
+        shadowOf(app).denyPermissions(CALL_PHONE);
+        try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = controller.get();
+            a.dial("5550101");
+            click(a, "Call");
+            var request = shadowOf(a).getLastRequestedPermission();
+            shadowOf(app).grantPermissions(CALL_PHONE);
+            a.onRequestPermissionsResult(request.requestCode, request.requestedPermissions, new int[]{0});
+            a.onRequestPermissionsResult(request.requestCode, request.requestedPermissions, new int[]{0});
+            var telecom = shadowOf(a.getSystemService(TelecomManager.class));
+            assertEquals("5550101", telecom.getOnlyOutgoingCall().address.getSchemeSpecificPart());
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2));
+            click(a, "Call");
+            assertEquals(2, telecom.getAllOutgoingCalls().size());
+        }
+    }
+
+    @Test public void editedOrRestoredNumberNeedsFreshTap() {
+        for (boolean rotate : new boolean[]{false, true}) {
+            shadowOf(app).denyPermissions(CALL_PHONE);
+            try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+                MainActivity a = controller.get();
+                a.dial("5550101");
+                click(a, "Call");
+                var request = shadowOf(a).getLastRequestedPermission();
+                if (rotate) a = controller.recreate().get();
+                else click(a, "Delete digit");
+                shadowOf(app).grantPermissions(CALL_PHONE);
+                a.onRequestPermissionsResult(request.requestCode, request.requestedPermissions, new int[]{0});
+                assertTrue(shadowOf(a.getSystemService(TelecomManager.class)).getAllOutgoingCalls().isEmpty());
+            }
+        }
+    }
+
+    @Test public void failedTelecomRequestDoesNotBlockRetry() {
+        shadowOf(app).grantPermissions(CALL_PHONE);
+        try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = controller.get();
+            var telecom = shadowOf(a.getSystemService(TelecomManager.class));
+            telecom.setCallPhonePermission(false);
+            a.place("5550101");
+            assertTrue(telecom.getAllOutgoingCalls().isEmpty());
+            telecom.setCallPhonePermission(true);
+            a.place("5550101");
+            assertEquals("5550101", telecom.getOnlyOutgoingCall().address.getSchemeSpecificPart());
+        }
+    }
+
+    @Test public void selectedAccountIsPassedAndRemovedAccountCannotRedirectCall() {
+        shadowOf(app).grantPermissions(CALL_PHONE, android.Manifest.permission.READ_PHONE_STATE);
+        try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = controller.get();
+            var telecom = a.getSystemService(TelecomManager.class);
+            var handle = new android.telecom.PhoneAccountHandle(
+                    new android.content.ComponentName(a, PhoneService.class), "test");
+            telecom.registerPhoneAccount(android.telecom.PhoneAccount.builder(handle, "Line B")
+                    .setCapabilities(android.telecom.PhoneAccount.CAPABILITY_CALL_PROVIDER).build());
+            shadowOf(telecom).enablePhoneAccount(handle, true);
+            a.chooseSim();
+            var list = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView();
+            list.performItemClick(null, 1, 1);
+            a.place("5550101");
+            assertEquals(handle, shadowOf(telecom).getOnlyOutgoingCall().phoneAccount);
+            telecom.unregisterPhoneAccount(handle);
+            a.place("5550102");
+            assertEquals(1, shadowOf(telecom).getAllOutgoingCalls().size());
+        }
     }
 
     @Test public void linkDoesNotCallUntilPressedAndPreservesEncodedHash() {
@@ -87,6 +214,68 @@ public class DialerTest {
             assertArrayEquals(new String[]{CALL_PHONE}, request.requestedPermissions);
             a.onRequestPermissionsResult(request.requestCode, request.requestedPermissions, new int[]{-1});
             assertTrue(shadowOf(a.getSystemService(TelecomManager.class)).getAllOutgoingCalls().isEmpty());
+        }
+    }
+
+    @Test public void favoriteUsesPreferredNumberOrPromptsBeforeDialing() {
+        shadowOf(app).grantPermissions(CALL_PHONE, READ_CONTACTS);
+        try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = controller.get();
+            var telecom = shadowOf(a.getSystemService(TelecomManager.class));
+            a.data.contacts.add(new Directory.Entry(1, "Test", "5550101", "Home", true));
+            a.data.contacts.add(new Directory.Entry(1, "Test", "5550102", "Work", true));
+            HomeList list = new HomeList(a);
+            list.populate(MainActivity.FAVORITES, false, false, "");
+            View tile = find(list.getView(1, null, null), "Call Test, Choose number");
+            tile.performClick();
+            assertTrue(telecom.getAllOutgoingCalls().isEmpty());
+            var dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            shadowOf(dialog).clickOnItem(0);
+            assertEquals("5550101", telecom.getOnlyOutgoingCall().address.getSchemeSpecificPart());
+
+            a.data.contacts.set(1, new Directory.Entry(1, "Test", "5550102", "Work", true, true));
+            list.populate(MainActivity.FAVORITES, false, false, "");
+            tile = find(list.getView(1, null, null), "Call Test, Work");
+            tile.performClick();
+            tile.performClick();
+            assertEquals(2, telecom.getAllOutgoingCalls().size());
+            assertEquals("5550102", telecom.getLastOutgoingCall().address.getSchemeSpecificPart());
+        }
+    }
+
+    @Test public void roleLossClearsHistoryBeforeReloadAndPreventsRedial() {
+        shadowOf(app).grantPermissions(CALL_PHONE, READ_CALL_LOG, READ_CONTACTS);
+        try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = controller.get();
+            var telecom = shadowOf(a.getSystemService(TelecomManager.class));
+            telecom.setDefaultDialerPackage(a.getPackageName());
+            Directory.Entry e = new Directory.Entry(1, "Test", "5550101", "Home", true);
+            a.data.recents.add(new Directory.Recent(e, 0, 0, Calls.OUTGOING_TYPE, 1));
+            a.dial("");
+            click(a, "Call");
+            assertNotNull(find(a.getWindow().getDecorView(), "5550101"));
+            assertTrue(telecom.getAllOutgoingCalls().isEmpty());
+            a.dial("");
+            controller.pause();
+            telecom.setDefaultDialerPackage("other.dialer");
+            controller.resume();
+            assertTrue(a.data.recents.isEmpty());
+            click(a, "Call");
+            click(a, "Call");
+            assertTrue(telecom.getAllOutgoingCalls().isEmpty());
+        }
+    }
+
+    @Test public void disabledCallAlertsLinkToAndroidSettings() {
+        try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = controller.get();
+            var manager = a.getSystemService(android.app.NotificationManager.class);
+            shadowOf(manager).setNotificationsEnabled(false);
+            assertEquals(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS, a.alertSettings().getAction());
+            shadowOf(manager).setNotificationsEnabled(true);
+            manager.createNotificationChannel(new android.app.NotificationChannel(PhoneService.INCOMING,
+                    "Incoming", android.app.NotificationManager.IMPORTANCE_LOW));
+            assertEquals(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, a.alertSettings().getAction());
         }
     }
 

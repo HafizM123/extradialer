@@ -33,8 +33,12 @@ final class Directory {
     static final class Entry {
         final long id;
         final String name, number, label, folded, t9;
-        final boolean starred;
+        final boolean starred, preferred;
         Entry(long id, String name, String number, String label, boolean starred) {
+            this(id, name, number, label, starred, false);
+        }
+        Entry(long id, String name, String number, String label, boolean starred, boolean preferred) {
+            this.preferred = preferred;
             this.id = id;
             this.name = name == null || name.isEmpty() ? number : name;
             this.number = number;
@@ -116,7 +120,7 @@ final class Directory {
 
     private void loadContacts(Context app) {
         String[] columns = {Phone.CONTACT_ID, Phone.DISPLAY_NAME_PRIMARY, Phone.NUMBER,
-                Phone.TYPE, Phone.LABEL, Phone.STARRED, Phone.NORMALIZED_NUMBER};
+                Phone.TYPE, Phone.LABEL, Phone.STARRED, Phone.NORMALIZED_NUMBER, Phone.IS_SUPER_PRIMARY};
         String order = Phone.SORT_KEY_PRIMARY + " ASC, " + Phone.IS_SUPER_PRIMARY + " DESC";
         try (Cursor c = app.getContentResolver().query(Phone.CONTENT_URI, columns, null, null, order)) {
             if (c == null) { contactsFailed = true; return; }
@@ -124,7 +128,7 @@ final class Directory {
                 String number = Numbers.clean(c.getString(2));
                 if (!Numbers.callable(number)) continue;
                 CharSequence type = Phone.getTypeLabel(app.getResources(), c.getInt(3), c.getString(4));
-                Entry e = new Entry(c.getLong(0), c.getString(1), number, type.toString(), c.getInt(5) != 0);
+                Entry e = new Entry(c.getLong(0), c.getString(1), number, type.toString(), c.getInt(5) != 0, c.getInt(7) != 0);
                 Entry previous = byNumber.putIfAbsent(number, e);
                 if (previous != null && previous.id == e.id) continue;
                 contacts.add(e);
@@ -159,6 +163,12 @@ final class Directory {
                     frequency.merge(contact.id, 1, Integer::sum);
             }
         }
+    }
+
+    String flagKey(String number) {
+        if (!number.matches("\\+?[0-9]+")) return number;
+        String normalized = PhoneNumberUtils.formatNumberToE164(number, region);
+        return normalized == null ? number : normalized;
     }
 
     String format(String number) {

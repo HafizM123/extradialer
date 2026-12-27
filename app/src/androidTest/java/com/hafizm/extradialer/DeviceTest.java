@@ -37,6 +37,12 @@ public class DeviceTest {
         return v;
     }
 
+    static void tapCall(MainActivity activity) {
+        View call = require(activity, "Call");
+        while (!call.isClickable()) call = (View) call.getParent();
+        assertTrue(call.performClick());
+    }
+
     @Test public void deepLinkCanBeEditedWithoutCalling() {
         Intent dial = new Intent(ApplicationProvider.getApplicationContext(), MainActivity.class)
                 .setAction(Intent.ACTION_DIAL).setData(Uri.fromParts("tel", "+1 415 555 0101", null));

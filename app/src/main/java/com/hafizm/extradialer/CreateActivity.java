@@ -1,9 +1,11 @@
 package com.hafizm.extradialer;
 
 import android.Manifest;
+import android.accounts.Account;
 import android.accounts.AccountManager;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ContentProviderResult;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -23,7 +25,8 @@ public final class CreateActivity extends Page {
     private EditText name, phone;
     private TextView account;
     private String selected;
-    private LinearLayout save;
+    private LinearLayout save, editor;
+    private android.view.View cancel;
     private CompletableFuture<Boolean> writing;
 
     @Override @SuppressWarnings("unchecked")
@@ -35,7 +38,8 @@ public final class CreateActivity extends Page {
         scroll.addView(form);
         content(scroll);
         LinearLayout header = row();
-        header.addView(icon(R.drawable.ic_close, soft, "Cancel", this::finish), size(48, 48));
+        cancel = icon(R.drawable.ic_close, soft, "Cancel", this::finish);
+        header.addView(cancel, size(48, 48));
         header.addView(text("Create new contact", 22, ink, false));
         form.addView(header, size(FILL, 64));
         account = text("", 16, primary, true);
@@ -49,8 +53,8 @@ public final class CreateActivity extends Page {
         if (state != null) selected = state.getString("account");
         save = button(R.drawable.ic_person_add, "Save to Google", BLUE, WHITE, this::saveGoogle);
         form.addView(save, margin(FILL, 54, 0, 16));
-        form.addView(button(0, "Open device contact editor", panel, primary, this::deviceEditor),
-                size(FILL, 52));
+        editor = button(0, "Open device contact editor", panel, primary, this::deviceEditor);
+        form.addView(editor, size(FILL, 52));
         TextView hint = text("Google contacts sync through your phone’s account settings. "
                 + "Use the device editor for other accounts or more fields.", 14, soft, false);
         hint.setGravity(Gravity.CENTER);
@@ -63,7 +67,10 @@ public final class CreateActivity extends Page {
 
     private EditText field(LinearLayout form, String title, int type) {
         EditText edit = new EditText(this);
-        edit.setInputType(type);
+        // A phone key listener can silently strip extension text on paste.
+        // Request the phone keyboard but validate the entire original string.
+        if (type == InputType.TYPE_CLASS_PHONE) edit.setRawInputType(type);
+        else edit.setInputType(type);
         edit.setSingleLine();
         edit.setHint(title);
         edit.setTextColor(ink);
@@ -86,7 +93,7 @@ public final class CreateActivity extends Page {
 
     private void refresh() {
         account.setText(selected == null ? "Choose a Google account" : "Google  ·  " + selected);
-        for (android.view.View v : new android.view.View[]{save, name, phone, account}) {
+        for (android.view.View v : new android.view.View[]{save, name, phone, account, cancel, editor}) {
             v.setEnabled(writing == null);
         }
         save.setAlpha(writing == null ? 1f : .5f);
@@ -110,7 +117,10 @@ public final class CreateActivity extends Page {
         super.onActivityResult(code, result, data);
         if (code != ACCOUNT || result != RESULT_OK) return;
         if (data == null || !Directory.GOOGLE.equals(data.getStringExtra(AccountManager.KEY_ACCOUNT_TYPE))
-                || data.getStringExtra(AccountManager.KEY_ACCOUNT_NAME) == null) {
+                || data.getStringExtra(AccountManager.KEY_ACCOUNT_NAME) == null
+                || data.getStringExtra(AccountManager.KEY_ACCOUNT_NAME).trim().isEmpty()) {
+            selected = null;
+            refresh();
             noAccount();
             return;
         }
@@ -139,10 +149,17 @@ public final class CreateActivity extends Page {
         }
         String target = selected;
         ContentResolver resolver = getApplicationContext().getContentResolver();
+        AccountManager accounts = AccountManager.get(getApplicationContext());
         writing = CompletableFuture.supplyAsync(() -> {
             try {
-                resolver.applyBatch(ContactsContract.AUTHORITY, Directory.googleContact(target, label, number));
-                return true;
+                // The chooser grants visibility. Don't create an orphan if the account disappeared.
+                Account chosen = new Account(target, Directory.GOOGLE);
+                if (!java.util.Arrays.asList(accounts.getAccountsByType(Directory.GOOGLE)).contains(chosen))
+                    return false;
+                ContentProviderResult[] rows = resolver.applyBatch(ContactsContract.AUTHORITY,
+                        Directory.googleContact(target, label, number));
+                return rows != null && rows.length == 3 && rows[0].uri != null
+                        && rows[1].uri != null && rows[2].uri != null;
             } catch (Exception failure) { return false; }
         }, Directory.IO);
         refresh();
@@ -152,13 +169,20 @@ public final class CreateActivity extends Page {
     private void observe() {
         writing.thenAccept(success -> runOnUiThread(() -> {
             if (isDestroyed() || isFinishing() || isChangingConfigurations()) return;
-            writing = null;
-            refresh();
             if (success) {
                 toast("Saved to " + selected + " on this device");
                 finish();
-            } else toast("Couldn’t save. Check the account or try the device editor.");
+            } else {
+                writing = null;
+                refresh();
+                toast("Couldn’t save. Check the account or try the device editor.");
+            }
         }));
+    }
+
+    @Override public void onBackPressed() {
+        if (writing == null) super.onBackPressed();
+        else toast("Saving contact…");
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
