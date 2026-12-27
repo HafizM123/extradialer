@@ -1,0 +1,73 @@
+package com.hafizm.extradialer;
+
+import static org.junit.Assert.*;
+
+import android.content.Intent;
+import android.net.Uri;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.core.app.ApplicationProvider;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+@RunWith(AndroidJUnit4.class)
+public class DeviceTest {
+    private static View find(View v, String text) {
+        if (v.getVisibility() != View.VISIBLE) return null;
+        if (text.contentEquals(v.getContentDescription() == null ? "" : v.getContentDescription())
+                || v instanceof TextView && text.contentEquals(((TextView) v).getText())) return v;
+        if (v instanceof ViewGroup) {
+            ViewGroup children = (ViewGroup) v;
+            for (int i = 0; i < children.getChildCount(); i++) {
+                View result = find(children.getChildAt(i), text);
+                if (result != null) return result;
+            }
+        }
+        return null;
+    }
+
+    private static View require(MainActivity activity, String label) {
+        View v = find(activity.getWindow().getDecorView(), label);
+        assertNotNull("Expected visible view " + label, v);
+        return v;
+    }
+
+    @Test public void deepLinkCanBeEditedWithoutCalling() {
+        Intent dial = new Intent(ApplicationProvider.getApplicationContext(), MainActivity.class)
+                .setAction(Intent.ACTION_DIAL).setData(Uri.fromParts("tel", "+1 415 555 0101", null));
+        try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(dial)) {
+            screen.onActivity(a -> {
+                require(a, "+14155550101");
+                require(a, "Delete digit").performClick();
+                require(a, "2 ABC").performClick();
+                require(a, "+14155550102");
+                require(a, "Delete digit").performLongClick();
+                require(a, "0 +").performLongClick();
+                require(a, "3 DEF").performClick();
+                require(a, "+3");
+                require(a, "Hide keypad").performClick();
+                require(a, "Open keypad");
+            });
+        }
+    }
+
+    @Test public void tabsAndKeypadRemainReachable() {
+        try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
+            screen.onActivity(a -> {
+                for (String label : new String[]{"Contacts", "Favorites", "Recents"}) {
+                    View tab = (View) require(a, label).getParent();
+                    tab.performClick();
+                    assertTrue(tab.isSelected());
+                    require(a, "Open keypad").performClick();
+                    require(a, "Call");
+                    require(a, "Hide keypad").performClick();
+                }
+            });
+        }
+    }
+}
