@@ -20,9 +20,11 @@ import android.telephony.TelephonyManager;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -34,10 +36,15 @@ final class Directory {
         final long id;
         final String name, number, label, folded, t9;
         final boolean starred, preferred;
+        final Uri photo;
         Entry(long id, String name, String number, String label, boolean starred) {
             this(id, name, number, label, starred, false);
         }
         Entry(long id, String name, String number, String label, boolean starred, boolean preferred) {
+            this(id, name, number, label, starred, preferred, null);
+        }
+        Entry(long id, String name, String number, String label, boolean starred, boolean preferred, Uri photo) {
+            this.photo = photo;
             this.preferred = preferred;
             this.id = id;
             this.name = name == null || name.isEmpty() ? number : name;
@@ -78,6 +85,8 @@ final class Directory {
     final List<Entry> contacts = new ArrayList<>();
     final List<Recent> recents = new ArrayList<>();
     final Map<Long, Integer> frequency = new HashMap<>();
+    final Map<Long, String> lastDialed = new HashMap<>();
+    private final Map<String, String> keys = new HashMap<>();
     private final Map<String, Entry> byNumber = new HashMap<>();
     Entry me;
     boolean contactsFailed, callsFailed;
@@ -111,16 +120,21 @@ final class Directory {
 
     private void loadProfile(ContentResolver resolver) {
         Uri data = Uri.withAppendedPath(Profile.CONTENT_URI, Contacts.Data.CONTENT_DIRECTORY);
-        try (Cursor c = resolver.query(data, new String[]{Phone.CONTACT_ID, Phone.DISPLAY_NAME, Phone.NUMBER},
+        try (Cursor c = resolver.query(data, new String[]{Phone.CONTACT_ID, Phone.DISPLAY_NAME, Phone.NUMBER, Phone.PHOTO_THUMBNAIL_URI},
                 Data.MIMETYPE + "=?", new String[]{Phone.CONTENT_ITEM_TYPE}, null)) {
             if (c != null && c.moveToFirst() && c.getString(2) != null)
-                me = new Entry(c.getLong(0), c.getString(1), c.getString(2), "My number", false);
+                me = new Entry(c.getLong(0), c.getString(1), c.getString(2), "My number", false, false, photo(c.getString(3)));
         }
     }
 
+    private static Uri photo(String uri) {
+        return uri == null || uri.isEmpty() ? null : Uri.parse(uri);
+    }
+
     private void loadContacts(Context app) {
+        Set<String> seen = new HashSet<>();
         String[] columns = {Phone.CONTACT_ID, Phone.DISPLAY_NAME_PRIMARY, Phone.NUMBER,
-                Phone.TYPE, Phone.LABEL, Phone.STARRED, Phone.NORMALIZED_NUMBER, Phone.IS_SUPER_PRIMARY};
+                Phone.TYPE, Phone.LABEL, Phone.STARRED, Phone.NORMALIZED_NUMBER, Phone.IS_SUPER_PRIMARY, Phone.PHOTO_THUMBNAIL_URI};
         String order = Phone.SORT_KEY_PRIMARY + " ASC, " + Phone.IS_SUPER_PRIMARY + " DESC";
         try (Cursor c = app.getContentResolver().query(Phone.CONTENT_URI, columns, null, null, order)) {
             if (c == null) { contactsFailed = true; return; }
@@ -128,12 +142,17 @@ final class Directory {
                 String number = Numbers.clean(c.getString(2));
                 if (!Numbers.callable(number)) continue;
                 CharSequence type = Phone.getTypeLabel(app.getResources(), c.getInt(3), c.getString(4));
-                Entry e = new Entry(c.getLong(0), c.getString(1), number, type.toString(), c.getInt(5) != 0, c.getInt(7) != 0);
-                Entry previous = byNumber.putIfAbsent(number, e);
-                if (previous != null && previous.id == e.id) continue;
-                contacts.add(e);
                 String normalized = c.getString(6);
-                if (normalized != null && !normalized.isEmpty()) byNumber.putIfAbsent(normalized, e);
+                if (normalized != null && normalized.startsWith("+") && number.matches("[+]?[0-9]+"))
+                    keys.put(number, normalized);
+                String key = flagKey(number);
+                long id = c.getLong(0);
+                if (!seen.add(id + ":" + key)) continue;
+                Entry e = new Entry(id, c.getString(1), number, type.toString(), c.getInt(5) != 0,
+                        c.getInt(7) != 0, photo(c.getString(8)));
+                contacts.add(e);
+                byNumber.putIfAbsent(number, e);
+                byNumber.putIfAbsent(key, e);
             }
         }
     }
@@ -150,25 +169,30 @@ final class Directory {
                 if (!Numbers.callable(number)) number = "";
                 Entry contact = byNumber.get(number);
                 if (!number.isEmpty() && contact == null) {
-                    String isoNumber = PhoneNumberUtils.formatNumberToE164(number, region);
-                    contact = byNumber.get(isoNumber);
+                    contact = byNumber.get(flagKey(number));
                 }
                 int type = c.getInt(3);
                 String unknown = presentation == Calls.PRESENTATION_RESTRICTED ? "Private number" : "Unknown caller";
                 Entry entry = contact == null
                         ? new Entry(0, number.isEmpty() ? unknown : format(number), number, "", false)
-                        : new Entry(contact.id, contact.name, number, contact.label, contact.starred);
+                        : new Entry(contact.id, contact.name, number, contact.label, contact.starred, contact.preferred, contact.photo);
                 recents.add(new Recent(entry, c.getLong(1), c.getLong(2), type, c.getLong(4)));
-                if (contact != null && (type == Calls.OUTGOING_TYPE || type == Calls.INCOMING_TYPE))
+                if (contact != null && type == Calls.OUTGOING_TYPE) {
                     frequency.merge(contact.id, 1, Integer::sum);
+                    lastDialed.putIfAbsent(contact.id, contact.number);
+                }
             }
         }
     }
 
     String flagKey(String number) {
+        String known = keys.get(number);
+        if (known != null) return known;
         if (!number.matches("\\+?[0-9]+")) return number;
-        String normalized = PhoneNumberUtils.formatNumberToE164(number, region);
-        return normalized == null ? number : normalized;
+        return keys.computeIfAbsent(number, n -> {
+            String normalized = PhoneNumberUtils.formatNumberToE164(n, region);
+            return normalized == null ? n : normalized;
+        });
     }
 
     String format(String number) {

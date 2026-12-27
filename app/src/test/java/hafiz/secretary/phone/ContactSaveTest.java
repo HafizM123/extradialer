@@ -16,6 +16,7 @@ import android.content.ContentProviderResult;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.database.Cursor;
+import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Looper;
 import android.provider.ContactsContract;
@@ -49,7 +50,9 @@ public class ContactSaveTest {
 
     private void fill(CreateActivity a) {
         ((EditText) find(a.getWindow().getDecorView(), "")).setText("Sample");
-        click(a, "Choose a Google account");
+        var root = a.getWindow().getDecorView();
+        click(a, find(root, "Choose a Google account") != null
+                ? "Choose a Google account" : "Google  ·  a@example.invalid");
         var request = shadowOf(a).getNextStartedActivityForResult();
         a.onActivityResult(request.requestCode, Activity.RESULT_OK, new Intent()
                 .putExtra(AccountManager.KEY_ACCOUNT_TYPE, selected.type)
@@ -59,6 +62,56 @@ public class ContactSaveTest {
     private void drain() throws Exception {
         Directory.IO.submit(() -> {}).get(10, TimeUnit.SECONDS);
         shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    @Test public void largestGoogleAddressBookWinsOverLastSaveAndDuplicateRawRows() throws Exception {
+        shadowOf(app).grantPermissions(android.Manifest.permission.READ_CONTACTS);
+        app.getSharedPreferences("contacts", 0).edit().putString("lastGoogle", "a@example.invalid").apply();
+        provider.people = new Object[][] {
+                {"a@example.invalid", 1L}, {"a@example.invalid", 1L}, {"a@example.invalid", 1L},
+                {selected.name, 2L}, {selected.name, 3L}
+        };
+        try (var controller = Robolectric.buildActivity(CreateActivity.class,
+                new Intent(app, CreateActivity.class).putExtra("number", "5550102")).setup()) {
+            var a = controller.get();
+            drain();
+            assertNotNull(find(a.getWindow().getDecorView(), "Google  ·  " + selected.name));
+            assertEquals(0, provider.attempts);
+            ((EditText) find(a.getWindow().getDecorView(), "")).setText("Sample");
+            click(a, "Save to Google");
+            drain();
+            assertEquals(1, provider.attempts);
+            assertEquals(selected.name, provider.target);
+        }
+    }
+
+    @Test public void tieUsesOnlyAnEligibleLastAccount() {
+        shadowOf(AccountManager.get(app)).addAccount(selected);
+        assertNull(GoogleAccounts.dominant(app, null));
+        assertNull(GoogleAccounts.dominant(app, "absent@example.invalid"));
+        assertEquals(selected.name, GoogleAccounts.dominant(app, selected.name));
+    }
+
+    @Test public void tiedAddressBooksIgnoreLastSaveToSmallerAccount() {
+        shadowOf(app).grantPermissions(android.Manifest.permission.READ_CONTACTS);
+        provider.people = new Object[][] {
+                {"a@example.invalid", 1L}, {"a@example.invalid", 2L},
+                {selected.name, 3L}, {selected.name, 4L}, {"c@example.invalid", 5L}
+        };
+        assertNull(GoogleAccounts.dominant(app, "c@example.invalid"));
+        assertEquals(selected.name, GoogleAccounts.dominant(app, selected.name));
+    }
+
+    @Test public void lateAccountSuggestionDoesNotOverrideManualChoice() throws Exception {
+        var gate = new CountDownLatch(1);
+        Directory.IO.submit(() -> gate.await(10, TimeUnit.SECONDS));
+        try (var controller = Robolectric.buildActivity(CreateActivity.class,
+                new Intent(app, CreateActivity.class).putExtra("number", "5550102")).setup()) {
+            fill(controller.get());
+            gate.countDown();
+            drain();
+            assertNotNull(find(controller.get().getWindow().getDecorView(), "Google  ·  " + selected.name));
+        } finally { gate.countDown(); }
     }
 
     @Test public void removedAccountCannotFallBackAndProviderFailureAllowsRetry() throws Exception {
@@ -125,6 +178,7 @@ public class ContactSaveTest {
         int attempts;
         String target;
         boolean fail;
+        Object[][] people = {};
         @Override public ContentProviderResult[] applyBatch(ArrayList<ContentProviderOperation> ops) {
             attempts++;
             if (fail) throw new SecurityException("Provider denied write");
@@ -142,7 +196,15 @@ public class ContactSaveTest {
         @Override public int delete(Uri uri, String where, String[] args) { throw new AssertionError(); }
         @Override public int update(Uri uri, ContentValues values, String where, String[] args) { throw new AssertionError(); }
         @Override public Cursor query(Uri uri, String[] columns, String where, String[] args, String order) {
-            throw new AssertionError();
+            assertEquals(ContactsContract.RawContacts.CONTENT_URI, uri);
+            assertEquals(Directory.GOOGLE, args[0]);
+            assertTrue(where.contains(ContactsContract.RawContacts.DELETED + "=0"));
+            MatrixCursor cursor = new MatrixCursor(columns);
+            for (Object[] row : people) {
+                if (args.length == 1) cursor.addRow(row);
+                else if (args[1].equals(row[0])) cursor.addRow(new Object[]{row[1]});
+            }
+            return cursor;
         }
     }
 }

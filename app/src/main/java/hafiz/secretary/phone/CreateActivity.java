@@ -1,7 +1,7 @@
 package hafiz.secretary.phone;
 
 import android.Manifest;
-import android.accounts.Account;
+import android.content.Context;
 import android.accounts.AccountManager;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
@@ -25,6 +25,7 @@ public final class CreateActivity extends Page {
     private EditText name, phone;
     private TextView account;
     private String selected;
+    private boolean accountChosen;
     private LinearLayout save, editor;
     private android.view.View cancel;
     private CompletableFuture<Boolean> writing;
@@ -63,6 +64,18 @@ public final class CreateActivity extends Page {
         writing = (CompletableFuture<Boolean>) getLastNonConfigurationInstance();
         refresh();
         if (writing != null) observe();
+        else if (selected == null) {
+            Context app = getApplicationContext();
+            Directory.IO.execute(() -> {
+                String last = app.getSharedPreferences("contacts", MODE_PRIVATE).getString("lastGoogle", null);
+                String suggested = GoogleAccounts.dominant(app, last);
+                runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing() || accountChosen || writing != null) return;
+                    selected = suggested;
+                    refresh();
+                });
+            });
+        }
     }
 
     private EditText field(LinearLayout form, String title, int type) {
@@ -124,6 +137,7 @@ public final class CreateActivity extends Page {
             noAccount();
             return;
         }
+        accountChosen = true;
         selected = data.getStringExtra(AccountManager.KEY_ACCOUNT_NAME);
         refresh();
     }
@@ -149,17 +163,17 @@ public final class CreateActivity extends Page {
         }
         String target = selected;
         ContentResolver resolver = getApplicationContext().getContentResolver();
-        AccountManager accounts = AccountManager.get(getApplicationContext());
+        Context app = getApplicationContext();
         writing = CompletableFuture.supplyAsync(() -> {
             try {
-                // The chooser grants visibility. Don't create an orphan if the account disappeared.
-                Account chosen = new Account(target, Directory.GOOGLE);
-                if (!java.util.Arrays.asList(accounts.getAccountsByType(Directory.GOOGLE)).contains(chosen))
-                    return false;
+                if (!GoogleAccounts.available(app, target)) return false;
                 ContentProviderResult[] rows = resolver.applyBatch(ContactsContract.AUTHORITY,
                         Directory.googleContact(target, label, number));
-                return rows != null && rows.length == 3 && rows[0].uri != null
+                boolean saved = rows != null && rows.length == 3 && rows[0].uri != null
                         && rows[1].uri != null && rows[2].uri != null;
+                if (saved) app.getSharedPreferences("contacts", MODE_PRIVATE).edit()
+                        .putString("lastGoogle", target).apply();
+                return saved;
             } catch (Exception failure) { return false; }
         }, Directory.IO);
         refresh();

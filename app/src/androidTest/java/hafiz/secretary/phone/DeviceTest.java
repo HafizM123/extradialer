@@ -75,7 +75,7 @@ public class DeviceTest {
                 require(a, "3 DEF").performClick();
                 require(a, "+3");
                 require(a, "Hide keypad").performClick();
-                require(a, "Open keypad");
+                require(a, "Keypad");
             });
         }
     }
@@ -83,14 +83,20 @@ public class DeviceTest {
     @Test public void tabsAndKeypadRemainReachable() {
         try (ActivityScenario<MainActivity> screen = ActivityScenario.launch(MainActivity.class)) {
             screen.onActivity(a -> {
-                for (String label : new String[]{"Contacts", "Favorites", "Recents"}) {
+                for (String label : new String[]{"Contacts", "Recents", "Keypad"}) {
                     View tab = (View) require(a, label).getParent();
                     tab.performClick();
                     assertTrue(tab.isSelected());
-                    require(a, "Open keypad").performClick();
-                    require(a, "Call");
-                    require(a, "Hide keypad").performClick();
+                    if (label.equals("Recents")) {
+                        require(a, "Open favorites and frequently dialed").performClick();
+                        require(a, "Close favorites").performClick();
+                    } else {
+                        assertNull(find(a.getWindow().getDecorView(), "Open favorites and frequently dialed"));
+                    }
                 }
+                require(a, "Call");
+                require(a, "Hide keypad").performClick();
+                require(a, "Open favorites and frequently dialed");
             });
         }
     }

@@ -113,7 +113,13 @@ public final class CallActivity extends Page {
             TextView avatar = center(Character.isLetter(name.codePointAt(0))
                     ? name.substring(0, name.offsetByCodePoints(0, 1)) : "#", 36, selectedText, false);
             avatar.setBackground(shape(selection, 56));
-            body.addView(avatar, margin(96, 96, 0, 14));
+            android.net.Uri photo = null;
+            if (!number.isEmpty() && call.getChildren().isEmpty()) {
+                if (Build.VERSION.SDK_INT >= 34) photo = call.getDetails().getContactPhotoUri();
+                if (photo == null) photo = android.provider.ContactsContract.PhoneLookup.CONTENT_FILTER_URI
+                        .buildUpon().appendPath(number).build();
+            }
+            body.addView(photos.avatar(this, avatar, photo, 96), margin(96, 96, 0, 14));
         }
         body.addView(center(name, keypad ? 22 : 30, ink, false), size(FILL, 46));
         if (!name.equals(number) && !number.isEmpty())

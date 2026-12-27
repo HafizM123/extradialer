@@ -205,7 +205,7 @@ public class DialerTest {
         shadowOf(app).denyPermissions(CALL_PHONE);
         try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity a = controller.get();
-            click(a, "Open keypad");
+            click(a, "Keypad");
             click(a, "7 PQRS");
             click(a, "5 JKL");
             click(a, "Delete digit");
@@ -225,21 +225,55 @@ public class DialerTest {
             a.data.contacts.add(new Directory.Entry(1, "Test", "5550101", "Home", true));
             a.data.contacts.add(new Directory.Entry(1, "Test", "5550102", "Work", true));
             HomeList list = new HomeList(a);
-            list.populate(MainActivity.FAVORITES, false, false, "");
-            View tile = find(list.getView(1, null, null), "Call Test, Choose number");
+            list.populateFavorites();
+            View tile = find(list.getView(0, null, null), "Call Test, 2 numbers");
             tile.performClick();
             assertTrue(telecom.getAllOutgoingCalls().isEmpty());
             var dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
             shadowOf(dialog).clickOnItem(0);
             assertEquals("5550101", telecom.getOnlyOutgoingCall().address.getSchemeSpecificPart());
 
+            list.populateFavorites();
+            assertNotNull(find(list.getView(0, null, null), "Call Test, Home"));
+            a.getSharedPreferences("favorite_numbers", 0).edit().clear().apply();
+            a.data.lastDialed.put(1L, "5550101");
+            list.populateFavorites();
+            assertNotNull(find(list.getView(0, null, null), "Call Test, Home"));
             a.data.contacts.set(1, new Directory.Entry(1, "Test", "5550102", "Work", true, true));
-            list.populate(MainActivity.FAVORITES, false, false, "");
-            tile = find(list.getView(1, null, null), "Call Test, Work");
+            list.populateFavorites();
+            tile = find(list.getView(0, null, null), "Call Test, Work");
             tile.performClick();
             tile.performClick();
             assertEquals(2, telecom.getAllOutgoingCalls().size());
             assertEquals("5550102", telecom.getLastOutgoingCall().address.getSchemeSpecificPart());
+        }
+    }
+
+    @Test public void stacksRespectDatesPrivacyAndFilters() {
+        shadowOf(app).grantPermissions(READ_CONTACTS, READ_CALL_LOG);
+        try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = controller.get();
+            shadowOf(a.getSystemService(TelecomManager.class)).setDefaultDialerPackage(a.getPackageName());
+            a.data = new Directory(a);
+            long time = java.time.LocalDate.now().atTime(12, 0).atZone(java.time.ZoneId.systemDefault())
+                    .toInstant().toEpochMilli();
+            var e = new Directory.Entry(11, "Case", "5550102", "Mobile", false);
+            var other = new Directory.Entry(12, "Case", "5550101", "Work", false);
+            var withheld = new Directory.Entry(0, "Private number", "", "", false);
+            int i = 0;
+            for (var entry : new Directory.Entry[]{e, e, other, e, withheld, withheld, e, e}) {
+                a.data.recents.add(new Directory.Recent(entry, time - (i == 7 ? 86400000 : 0),
+                        0, i == 1 ? Calls.MISSED_TYPE : Calls.OUTGOING_TYPE, ++i));
+            }
+            HomeList list = new HomeList(a);
+            list.populate(MainActivity.RECENTS, false, false, "");
+            int first = a.alertSettings() == null ? 1 : 2;
+            assertNotNull(find(list.getView(first, null, null), "Case (2)"));
+            assertEquals(first + 8, list.getCount());
+            a.filter = 1;
+            list.populate(MainActivity.RECENTS, false, false, "");
+            assertNotNull(find(list.getView(first, null, null), "Case"));
+            assertEquals(first + 1, list.getCount());
         }
     }
 
@@ -310,16 +344,29 @@ public class DialerTest {
                 Directory.Entry e = new Directory.Entry(i + 1, names[i], "+1415555010" + i, "Mobile", i < 6);
                 directory.contacts.add(e);
                 directory.frequency.put(e.id, 2);
+                directory.lastDialed.put(e.id, e.number);
                 if (i < 4) directory.recents.add(new Directory.Recent(e,
                         System.currentTimeMillis() - i * 86400000L, 60, i + 1, i));
             }
             a.data = directory;
             a.go(MainActivity.CONTACTS);
             render(a, "contacts", "Create new contact", "Aarav Sharma");
-            a.go(MainActivity.FAVORITES);
-            render(a, "favorites", "Maa", "Frequents");
+            var latest = directory.recents.get(0);
+            directory.recents.add(1, new Directory.Recent(latest.entry, latest.time, 10, Calls.OUTGOING_TYPE, 45));
             a.go(MainActivity.RECENTS);
-            render(a, "recents", "Today", "Aarav Sharma");
+            render(a, "recents", "Today", "Aarav Sharma (2)", "Favorites", "Keypad");
+            click(a, "Aarav Sharma (2)");
+            var history = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertEquals(2, shadowOf(history).getItems().length);
+            shadowOf(history).clickOnItem(1);
+            var detail = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertNotSame(history, detail);
+            detail.dismiss();
+            history.dismiss();
+            click(a, "Favorites");
+            render(a, "favorites", "Maa", "Frequently dialed", "Close favorites");
+            a.onBackPressed();
+            assertNull(find(a.getWindow().getDecorView(), "Close favorites"));
             click(a, "Missed");
             render(a, "missed", "Dr. Kapoor");
             assertNull(find(a.getWindow().getDecorView(), "Aarav Sharma"));

@@ -49,10 +49,10 @@ import java.util.Locale;
 import java.util.function.BooleanSupplier;
 
 public final class MainActivity extends Page {
-    static final int FAVORITES = 0, RECENTS = 1, CONTACTS = 2;
+    static final int RECENTS = 0, CONTACTS = 1, KEYPAD = 2;
     private static final int ROLE = 10, VOICE = 11, CALL = 12, STAR = 13, SIM = 14, ACCESS = 15;
-    private static final String[] TABS = {"Favorites", "Recents", "Contacts"};
-    private static final int[] ICONS = {R.drawable.ic_star_border, R.drawable.ic_schedule, R.drawable.ic_group};
+    private static final String[] TABS = {"Recents", "Contacts", "Keypad"};
+    private static final int[] ICONS = {R.drawable.ic_schedule, R.drawable.ic_group, R.drawable.ic_dialpad};
     private final ImageView[] navIcons = new ImageView[3];
     private final TextView[] navLabels = new TextView[3];
     private int tab = RECENTS, generation;
@@ -67,7 +67,9 @@ public final class MainActivity extends Page {
     private ImageView leading, mic, overflow;
     private LinearLayout header, filters, nav, returnCall;
     private ListView list;
-    private ImageView fab;
+    private LinearLayout capsule, home;
+    private FrameLayout overlay;
+    private HomeList favorites;
     private DialPad pad;
     private HomeList adapter;
     private TelecomManager telecom;
@@ -77,6 +79,7 @@ public final class MainActivity extends Page {
     private final Runnable reload = this::load;
     private final ContentObserver observer = new ContentObserver(handler) {
         @Override public void onChange(boolean self) {
+            photos.clear();
             handler.removeCallbacks(reload);
             handler.postDelayed(reload, 220);
         }
@@ -88,7 +91,7 @@ public final class MainActivity extends Page {
         telecom = getSystemService(TelecomManager.class);
         flags = getSharedPreferences("spam", MODE_PRIVATE);
         data = new Directory(this);
-        LinearLayout root = column();
+        LinearLayout root = home = column();
         buildSearch();
         root.addView(header, size(FILL, WRAP));
         returnCall = button(R.drawable.ic_call, "Return to call", GREEN, WHITE,
@@ -118,13 +121,13 @@ public final class MainActivity extends Page {
         adapter = new HomeList(this);
         list.setAdapter(adapter);
         body.addView(list, new FrameLayout.LayoutParams(FILL, FILL));
-        fab = image(R.drawable.ic_dialpad, WHITE);
-        fab.setContentDescription("Open keypad");
-        fab.setElevation(dp(4));
-        tap(fab, BLUE, 16, () -> dial(""));
-        FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM | Gravity.END);
-        fp.setMargins(dp(16), dp(16), dp(16), dp(18));
-        body.addView(fab, fp);
+        capsule = button(R.drawable.ic_star_border, "Favorites", BLUE, WHITE, this::showFavorites);
+        capsule.setContentDescription("Open favorites and frequently dialed");
+        pad(capsule, 18, 0);
+        capsule.setElevation(dp(4));
+        FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(WRAP, dp(50), Gravity.BOTTOM | Gravity.END);
+        fp.setMargins(dp(16), dp(12), dp(16), dp(14));
+        body.addView(capsule, fp);
         root.addView(body, grow(FILL, 0));
         pad = new DialPad(this);
         root.addView(pad, size(FILL, WRAP));
@@ -143,7 +146,10 @@ public final class MainActivity extends Page {
             nav.addView(item, grow(0, 76));
         }
         root.addView(nav, size(FILL, WRAP));
-        content(root);
+        FrameLayout screen = new FrameLayout(this);
+        screen.addView(root);
+        buildFavorites(screen);
+        content(screen);
         if (state == null) {
             intent(getIntent());
         } else {
@@ -161,7 +167,54 @@ public final class MainActivity extends Page {
             search.setText(state.getString("query", ""));
             refresh(false);
             list.setSelection(state.getInt("position"));
+            if (state.getBoolean("favorites")) showFavorites();
         }
+    }
+
+    private void buildFavorites(FrameLayout screen) {
+        overlay = new FrameLayout(this);
+        overlay.setVisibility(View.GONE);
+        overlay.setBackgroundColor(0x66091328);
+        overlay.setOnClickListener(v -> hideFavorites());
+        screen.addView(overlay);
+        LinearLayout sheet = column();
+        sheet.setClickable(true);
+        sheet.setBackground(shape(surface, 30));
+        pad(sheet, 14, 12);
+        LinearLayout title = row();
+        title.addView(text("Favorites", 22, ink, true), grow(0, 52));
+        title.addView(button(R.drawable.ic_add, "Add", high, primary, this::pickFavorite));
+        title.addView(icon(R.drawable.ic_close, soft, "Close favorites", this::hideFavorites), size(48, 48));
+        title.setPadding(dp(8), 0, 0, 0);
+        sheet.addView(title, size(FILL, 60));
+        ListView people = new ListView(this);
+        people.setDivider(null);
+        people.setItemsCanFocus(true);
+        people.setSelector(android.R.color.transparent);
+        favorites = new HomeList(this);
+        people.setAdapter(favorites);
+        sheet.addView(people, grow(FILL, 0));
+        int height = Math.min(620, getResources().getConfiguration().screenHeightDp * 3 / 4);
+        var bounds = new FrameLayout.LayoutParams(FILL, dp(height), Gravity.BOTTOM);
+        bounds.setMargins(dp(10), dp(12), dp(10), dp(10));
+        overlay.addView(sheet, bounds);
+    }
+
+    void showFavorites() {
+        cancelPendingCall();
+        hideKeyboard();
+        favorites.populateFavorites();
+        home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        home.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        overlay.setVisibility(View.VISIBLE);
+    }
+
+    private void hideFavorites() {
+        if (overlay.getVisibility() != View.VISIBLE) return;
+        overlay.setVisibility(View.GONE);
+        home.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        home.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        header.requestFocus();
     }
 
     private void buildSearch() {
@@ -171,7 +224,7 @@ public final class MainActivity extends Page {
         pad(bar, 4, 0);
         leading = icon(R.drawable.ic_search, soft, "Search", () -> {
             if (picking || !query.isEmpty() || search.hasFocus()) {
-                picking = false;
+                if (picking) { go(RECENTS); showFavorites(); return; }
                 clearSearch();
                 refresh(true);
             } else {
@@ -238,6 +291,7 @@ public final class MainActivity extends Page {
     @Override protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
         b.putInt("tab", tab);
+        b.putBoolean("favorites", overlay.getVisibility() == View.VISIBLE);
         b.putInt("filter", filter);
         b.putBoolean("picking", picking);
         // A restored screen must never replay a request to place a call.
@@ -277,6 +331,7 @@ public final class MainActivity extends Page {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        photos.clear();
         // Drop cached names, suggestions and redial data before an asynchronous reload.
         if (!granted(READ_CONTACTS) && (!data.contacts.isEmpty() || data.me != null || !data.recents.isEmpty())
                 || !canReadCalls() && !data.recents.isEmpty()) {
@@ -341,6 +396,11 @@ public final class MainActivity extends Page {
     }
 
     void go(int target) {
+        if (target == KEYPAD) {
+            if (!pad.open) dial("");
+            return;
+        }
+        hideFavorites();
         cancelPendingCall();
         tab = target;
         picking = false;
@@ -350,6 +410,7 @@ public final class MainActivity extends Page {
     }
 
     void dial(String value) {
+        hideFavorites();
         picking = false;
         clearSearch();
         pad.open = true;
@@ -359,6 +420,8 @@ public final class MainActivity extends Page {
     }
 
     void pickFavorite() {
+        if (!granted(READ_CONTACTS)) { askContacts(); return; }
+        hideFavorites();
         picking = true;
         refresh(true);
     }
@@ -366,6 +429,7 @@ public final class MainActivity extends Page {
     void refresh(boolean top) {
         updateSearch();
         boolean keypad = pad.open;
+        int selectedTab = keypad ? KEYPAD : tab;
         boolean normal = !keypad && query.isEmpty() && !picking;
         boolean compact = getResources().getConfiguration().screenHeightDp < 520;
         header.setVisibility(keypad && compact ? View.GONE : View.VISIBLE);
@@ -375,16 +439,17 @@ public final class MainActivity extends Page {
             chip.setBackground(shape(i == filter ? selection : high, 20));
             chip.setTextColor(i == filter ? selectedText : soft);
             filters.getChildAt(i).setSelected(i == filter);
-            navIcons[i].setBackground(shape(i == tab ? selection : Color.TRANSPARENT, 32));
-            navIcons[i].setColorFilter(i == tab ? selectedText : soft);
-            navLabels[i].setTextColor(i == tab ? ink : soft);
-            nav.getChildAt(i).setSelected(i == tab);
+            navIcons[i].setBackground(shape(i == selectedTab ? selection : Color.TRANSPARENT, 32));
+            navIcons[i].setColorFilter(i == selectedTab ? selectedText : soft);
+            navLabels[i].setTextColor(i == selectedTab ? ink : soft);
+            nav.getChildAt(i).setSelected(i == selectedTab);
         }
         nav.setVisibility(compact && keypad ? View.GONE : View.VISIBLE);
         pad.setVisibility(keypad ? View.VISIBLE : View.GONE);
-        fab.setVisibility(normal ? View.VISIBLE : View.GONE);
+        capsule.setVisibility(normal && tab == RECENTS ? View.VISIBLE : View.GONE);
+        if (overlay.getVisibility() == View.VISIBLE) favorites.populateFavorites();
         if (list.isStackFromBottom() != keypad) list.setStackFromBottom(keypad);
-        list.setPadding(dp(16), dp(4), dp(16), dp(normal ? 90 : 4));
+        list.setPadding(dp(16), dp(4), dp(16), dp(normal && tab == RECENTS ? 82 : 4));
         adapter.populate(tab, keypad, picking, keypad ? pad.number : query);
         if (top && adapter.getCount() > 0) list.setSelection(keypad ? adapter.getCount() - 1 : 0);
         if (normal && tab == RECENTS && resumed && (filter == 0 || filter == 1)) clearMissed();
@@ -400,11 +465,14 @@ public final class MainActivity extends Page {
     }
 
     @Override public void onBackPressed() {
-        if (pad.open || picking || !query.isEmpty() || search.hasFocus()) go(tab);
+        if (overlay.getVisibility() == View.VISIBLE) hideFavorites();
+        else if (picking) { go(RECENTS); showFavorites(); }
+        else if (pad.open || !query.isEmpty() || search.hasFocus()) go(tab);
         else super.onBackPressed();
     }
 
     @Override public boolean onKeyDown(int key, KeyEvent e) {
+        if (overlay.getVisibility() == View.VISIBLE) return super.onKeyDown(key, e);
         if (!search.hasFocus()) {
             char c = (char) e.getUnicodeChar();
             if ("0123456789*#+".indexOf(c) >= 0) {
@@ -644,7 +712,7 @@ public final class MainActivity extends Page {
             Uri uri = ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, id);
             return getContentResolver().update(uri, values, null, null) > 0;
         }, value ? "Added to favorites" : "Removed from favorites");
-        if (picking) go(FAVORITES);
+        if (picking) { go(RECENTS); showFavorites(); }
     }
 
     private void change(BooleanSupplier operation, String message) {
@@ -695,6 +763,10 @@ public final class MainActivity extends Page {
             if (entry.id != 0) {
                 labels.add(entry.starred ? "Remove from favorites" : "Add to favorites");
                 actions.add(() -> star(entry.id, !entry.starred));
+                if (entry.starred && call == null && data.contacts.stream().filter(e -> e.id == entry.id).count() > 1) {
+                    labels.add("Use this number for favorites");
+                    actions.add(() -> { favorites.remember(entry); toast("Favorite number updated"); });
+                }
                 labels.add("Edit contact"); actions.add(() -> launch(new Intent(Intent.ACTION_EDIT, entry.uri())));
             } else {
                 labels.add("Create new contact"); actions.add(() -> create(number));

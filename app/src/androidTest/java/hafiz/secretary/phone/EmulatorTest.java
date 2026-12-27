@@ -6,7 +6,13 @@ import static org.junit.Assert.*;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ContentProviderOperation;
 import android.content.ContentProviderResult;
+import android.graphics.Bitmap;
+import android.provider.ContactsContract.Data;
+import android.provider.ContactsContract.CommonDataKinds.Photo;
+import android.provider.ContactsContract.CommonDataKinds.Phone;
+import java.io.ByteArrayOutputStream;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
@@ -42,8 +48,20 @@ public class EmulatorTest {
     @Test public void contactBatchRoundTripsThroughAndroidProvider() throws Exception {
         ContentResolver resolver = context.getContentResolver();
         String account = "dialer-test@example.invalid";
-        ContentProviderResult[] result = resolver.applyBatch(ContactsContract.AUTHORITY,
-                Directory.googleContact(account, "Test Contact", "+14155550123"));
+        var batch = Directory.googleContact(account, "Test Contact", "+14155550123");
+        Bitmap avatar = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888);
+        avatar.eraseColor(0xff2166cc);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        assertTrue(avatar.compress(Bitmap.CompressFormat.PNG, 100, bytes));
+        batch.add(ContentProviderOperation.newInsert(Data.CONTENT_URI)
+                .withValueBackReference(Data.RAW_CONTACT_ID, 0)
+                .withValue(Data.MIMETYPE, Photo.CONTENT_ITEM_TYPE)
+                .withValue(Photo.PHOTO, bytes.toByteArray()).build());
+        batch.add(ContentProviderOperation.newInsert(Data.CONTENT_URI)
+                .withValueBackReference(Data.RAW_CONTACT_ID, 0)
+                .withValue(Data.MIMETYPE, Phone.CONTENT_ITEM_TYPE)
+                .withValue(Phone.NUMBER, "+1 415 555 0123").build());
+        ContentProviderResult[] result = resolver.applyBatch(ContactsContract.AUTHORITY, batch);
         assertNotNull(result[0].uri);
         try (Cursor c = resolver.query(result[0].uri,
                 new String[]{RawContacts.ACCOUNT_NAME, RawContacts.ACCOUNT_TYPE}, null, null, null)) {
@@ -52,8 +70,12 @@ public class EmulatorTest {
             assertEquals("com.google", c.getString(1));
             Directory data = new Directory(context);
             data.load(context, false);
-            assertTrue(data.contacts.stream().anyMatch(e -> e.name.equals("Test Contact")
-                    && e.number.equals("+14155550123")));
+            var matches = data.contacts.stream().filter(e -> e.name.equals("Test Contact")
+                    && e.number.equals("+14155550123")).collect(java.util.stream.Collectors.toList());
+            assertEquals(1, matches.size());
+            assertNotNull(matches.get(0).photo);
+            assertNotNull(ContactPhotos.read(resolver, matches.get(0).photo));
+            assertEquals(account, GoogleAccounts.dominant(context, null));
         } finally {
             resolver.delete(result[0].uri, null, null);
         }
