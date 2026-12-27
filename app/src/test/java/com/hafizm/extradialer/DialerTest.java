@@ -139,9 +139,43 @@ public class DialerTest {
         }
     }
 
+    @Test @Config(qualifiers = "w320dp-h568dp-night-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void compactDarkKeypadHasVisibleActions() throws Exception {
+        try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = controller.get();
+            a.dial("+14155550123");
+            render(a, "compact", "Call", "Delete digit", "Create new contact");
+            assertEquals(0xff11131a, a.surface);
+            View call = find(a.getWindow().getDecorView(), "Call");
+            int[] screen = new int[2];
+            call.getLocationInWindow(screen);
+            assertTrue(screen[1] > 0 && screen[1] + call.getHeight() <= a.dp(568));
+        }
+    }
+
+    @Test public void contactEditorRequiresAnExplicitGoogleAccount() {
+        Intent create = new Intent(app, CreateActivity.class).putExtra("number", "+14155550123");
+        try (var controller = Robolectric.buildActivity(CreateActivity.class, create).setup()) {
+            CreateActivity a = controller.get();
+            View root = a.getWindow().getDecorView();
+            assertNotNull(find(root, "+14155550123"));
+            find(root, "Choose a Google account").performClick();
+            var request = shadowOf(a).getNextStartedActivityForResult();
+            assertArrayEquals(new String[]{"com.google"}, request.intent.getStringArrayExtra("allowableAccountTypes"));
+            a.onActivityResult(request.requestCode, android.app.Activity.RESULT_CANCELED, null);
+            assertNotNull(find(root, "Choose a Google account"));
+            Intent account = new Intent().putExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME, "user@example.invalid")
+                    .putExtra(android.accounts.AccountManager.KEY_ACCOUNT_TYPE, "com.google");
+            a.onActivityResult(request.requestCode, android.app.Activity.RESULT_OK, account);
+            assertNotNull(find(root, "Google  ·  user@example.invalid"));
+        }
+    }
+
     private static void render(MainActivity a, String name, String... expected) throws Exception {
         View screen = a.findViewById(android.R.id.content);
-        int w = a.dp(390), h = a.dp(850);
+        int w = a.dp(a.getResources().getConfiguration().screenWidthDp);
+        int h = a.dp(a.getResources().getConfiguration().screenHeightDp);
         screen.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
         screen.layout(0, 0, w, h);

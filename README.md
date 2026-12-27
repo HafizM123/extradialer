@@ -21,7 +21,7 @@ Use JDK 17, Android SDK platform 35 and build-tools 35.0.0. Set ANDROID_HOME or 
 
 The UI tests render sample data into `app/build/reports/screens/`. Debug and unsigned release packages appear under `app/build/outputs/apk/`. Sign releases outside the checkout with Android's apksigner. Retain the same signing key and increment versionCode for updates.
 
-To run the integration suite, boot a fresh Android 11 AOSP x86_64 emulator with a simulated modem and run `bash tools/emulator-smoke.sh`. This installs the debug and test APKs, selects Extra Dialer as the emulator's default phone app, checks keypad navigation and a synthetic contact transaction, and calls the simulated modem. It requires a disposable emulator and does not sign into a Google account.
+To run the integration suite, boot a fresh Android 11 AOSP x86_64 emulator with a simulated modem and run `bash tools/emulator-smoke.sh`. This installs the debug and test APKs, selects Extra Dialer as the emulator's default phone app, checks keypad navigation and a synthetic contact transaction, and exercises outgoing and incoming calls on the simulated modem. It requires a disposable emulator and does not sign into a Google account.
 
 On a real test phone, verify incoming calls on the lock screen, audio routing, dual SIM selection, voicemail, and a round trip to Google Contacts. Enable Google Contacts sync, save a unique test contact to the chosen account, confirm it appears under that same account at contacts.google.com, then delete the test entry.
 

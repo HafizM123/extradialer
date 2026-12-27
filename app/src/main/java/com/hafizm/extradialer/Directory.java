@@ -85,7 +85,9 @@ final class Directory {
 
     static String country(Context context) {
         TelephonyManager tm = context.getSystemService(TelephonyManager.class);
-        String iso = tm == null ? null : tm.getNetworkCountryIso();
+        String iso = null;
+        try { if (tm != null) iso = tm.getNetworkCountryIso(); }
+        catch (UnsupportedOperationException unavailable) { /* Wi-Fi only device */ }
         if (iso == null || iso.isEmpty()) iso = Locale.getDefault().getCountry();
         return iso.toUpperCase(Locale.ROOT);
     }

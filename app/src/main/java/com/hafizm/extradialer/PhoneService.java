@@ -23,7 +23,7 @@ import java.util.UUID;
 
 // Telecom owns each call. The service, receivers and activities run on the main thread.
 public final class PhoneService extends InCallService {
-    private static final int NOTIFICATION = 41;
+    private static final int ONGOING_ID = 41, INCOMING_ID = 43;
     private static final String INCOMING = "incoming", ONGOING = "ongoing";
     private final Map<Call, String> calls = new LinkedHashMap<>();
     private static PhoneService instance;
@@ -99,15 +99,18 @@ public final class PhoneService extends InCallService {
     }
 
     static String status(Call call) {
-        int state = call.getState();
-        if (ringing(call)) return "Incoming call";
-        return switch (state) {
+        return switch (call.getState()) {
+            case Call.STATE_RINGING, Call.STATE_SIMULATED_RINGING -> "Incoming call";
+            case Call.STATE_NEW, Call.STATE_CONNECTING -> "Connecting…";
+            case Call.STATE_PULLING_CALL -> "Transferring call…";
+            case Call.STATE_AUDIO_PROCESSING -> "Screening call";
+            case Call.STATE_DIALING -> "Calling…";
             case Call.STATE_ACTIVE -> "Connected";
             case Call.STATE_HOLDING -> "On hold";
             case Call.STATE_SELECT_PHONE_ACCOUNT -> "Choose SIM";
             case Call.STATE_DISCONNECTING -> "Ending call";
             case Call.STATE_DISCONNECTED -> "Call ended";
-            default -> "Calling…";
+            default -> "Phone call";
         };
     }
 
@@ -181,8 +184,14 @@ public final class PhoneService extends InCallService {
         redraw();
         NotificationManager nm = getSystemService(NotificationManager.class);
         Call call = current();
-        if (call == null) { nm.cancel(NOTIFICATION); return; }
+        if (call == null) {
+            nm.cancel(ONGOING_ID);
+            nm.cancel(INCOMING_ID);
+            return;
+        }
         boolean incoming = ringing(call);
+        // A waiting call must alert even when an ongoing notification is already present.
+        nm.cancel(incoming ? ONGOING_ID : INCOMING_ID);
         String label = name(call);
         PendingIntent open = PendingIntent.getActivity(this, 0, screen(this),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -204,7 +213,7 @@ public final class PhoneService extends InCallService {
         }
         if (call.getState() == Call.STATE_ACTIVE && call.getDetails().getConnectTimeMillis() > 0)
             b.setWhen(call.getDetails().getConnectTimeMillis()).setUsesChronometer(true);
-        try { nm.notify(NOTIFICATION, b.build()); }
+        try { nm.notify(incoming ? INCOMING_ID : ONGOING_ID, b.build()); }
         catch (SecurityException denied) { if (incoming) onBringToForeground(false); }
     }
 }

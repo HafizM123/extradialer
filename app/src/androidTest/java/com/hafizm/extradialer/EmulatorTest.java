@@ -3,6 +3,9 @@ package com.hafizm.extradialer;
 import static androidx.test.platform.app.InstrumentationRegistry.getInstrumentation;
 import static org.junit.Assert.*;
 
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ContentProviderResult;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -11,6 +14,7 @@ import android.os.Build;
 import android.os.SystemClock;
 import android.provider.ContactsContract;
 import android.provider.ContactsContract.RawContacts;
+import android.service.notification.StatusBarNotification;
 import android.telecom.Call;
 import android.telecom.TelecomManager;
 
@@ -55,24 +59,65 @@ public class EmulatorTest {
         }
     }
 
-    @Test public void outgoingCallUsesEmulatedModemAndInCallService() {
+    private Call await(int state) {
         AtomicReference<Call> observed = new AtomicReference<>();
+        long deadline = SystemClock.elapsedRealtime() + 30000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            getInstrumentation().runOnMainSync(() -> observed.set(PhoneService.current()));
+            if (state == Call.STATE_DISCONNECTED && observed.get() == null) return null;
+            if (observed.get() != null && observed.get().getState() == state) return observed.get();
+            SystemClock.sleep(200);
+        }
+        throw new AssertionError("Expected call state " + state + ", received "
+                + (observed.get() == null ? "no call" : observed.get().getState()));
+    }
+
+    private void disconnect() {
+        getInstrumentation().runOnMainSync(() -> {
+            Call call = PhoneService.current();
+            if (call != null) call.disconnect();
+        });
+        await(Call.STATE_DISCONNECTED);
+    }
+
+    @Test public void outgoingCallUsesEmulatedModemAndInCallService() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(a -> a.place("5550102"));
-            long deadline = SystemClock.elapsedRealtime() + 30000;
-            while (SystemClock.elapsedRealtime() < deadline) {
-                getInstrumentation().runOnMainSync(() -> observed.set(PhoneService.current()));
-                if (observed.get() != null && observed.get().getState() == Call.STATE_ACTIVE) break;
-                SystemClock.sleep(200);
-            }
-            assertNotNull("Telecom did not bind Extra Dialer", observed.get());
-            assertEquals(Call.STATE_ACTIVE, observed.get().getState());
-            assertTrue(PhoneService.number(observed.get()).endsWith("5550102"));
+            assertTrue(PhoneService.number(await(Call.STATE_ACTIVE)).endsWith("5550102"));
         } finally {
-            getInstrumentation().runOnMainSync(() -> {
-                Call call = PhoneService.current();
-                if (call != null) call.disconnect();
-            });
+            disconnect();
+        }
+    }
+
+    private PendingIntent notificationAction(String label) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        long deadline = SystemClock.elapsedRealtime() + 10000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            for (StatusBarNotification status : manager.getActiveNotifications()) {
+                Notification n = status.getNotification();
+                if (!Notification.CATEGORY_CALL.equals(n.category) || n.actions == null) continue;
+                for (Notification.Action a : n.actions) {
+                    if (label.contentEquals(a.title)) return a.actionIntent;
+                }
+            }
+            SystemClock.sleep(200);
+        }
+        throw new AssertionError("Missing notification action " + label);
+    }
+
+    @Test public void incomingCallCanBeAnsweredAndEndedFromNotifications() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            String token = InstrumentationRegistry.getArguments().getString("incomingToken");
+            assertNotNull(token);
+            android.util.Log.i("ExtraDialerCheck", "ready-" + token);
+            Call incoming = await(Call.STATE_RINGING);
+            assertTrue(PhoneService.number(incoming).endsWith("5550127"));
+            notificationAction("Answer").send();
+            await(Call.STATE_ACTIVE);
+            notificationAction("End call").send();
+            await(Call.STATE_DISCONNECTED);
+        } finally {
+            disconnect();
         }
     }
 }

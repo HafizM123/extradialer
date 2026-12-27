@@ -176,7 +176,6 @@ public final class MainActivity extends Page {
         });
         bar.addView(leading, size(46, 48));
         search = new EditText(this);
-        search.setHint("Search contacts & places");
         search.setTextColor(ink);
         search.setTextSize(15);
         search.setHintTextColor(soft);
@@ -223,7 +222,11 @@ public final class MainActivity extends Page {
         leading.setContentDescription(back ? "Back" : "Search");
         mic.setImageResource(query.isEmpty() ? R.drawable.ic_mic : R.drawable.ic_close);
         mic.setContentDescription(query.isEmpty() ? "Voice search" : "Clear search");
-        search.setHint(picking ? "Choose a favorite" : "Search contacts & places");
+        int available = dp(getResources().getConfiguration().screenWidthDp - 178);
+        String hint = picking ? "Choose a favorite" : "Search contacts & places";
+        if (search.getPaint().measureText(hint) > available) hint = "Search contacts";
+        if (search.getPaint().measureText(hint) > available) hint = "Search";
+        search.setHint(hint);
     }
 
     @Override protected void onSaveInstanceState(Bundle b) {
@@ -251,8 +254,9 @@ public final class MainActivity extends Page {
         Uri uri = intent.getData();
         if (Intent.ACTION_DIAL.equals(intent.getAction()) || uri != null && "tel".equals(uri.getScheme())) {
             String value = uri == null ? "" : uri.getSchemeSpecificPart();
-            String number = Numbers.clean(value);
-            if (value != null && !value.trim().isEmpty() && number.isEmpty()) toast("Check the phone number");
+            String number = uri != null && uri.getFragment() != null ? "" : Numbers.clean(value);
+            if (uri != null && (uri.getFragment() != null || value != null && !value.trim().isEmpty() && number.isEmpty()))
+                toast("Check the phone number");
             dial(number);
         } else {
             go(RECENTS);
@@ -362,7 +366,7 @@ public final class MainActivity extends Page {
         list.setPadding(dp(16), dp(4), dp(16), dp(normal ? 90 : 4));
         adapter.populate(tab, keypad, picking, keypad ? pad.number : query);
         if (top && adapter.getCount() > 0) list.setSelection(keypad ? adapter.getCount() - 1 : 0);
-        if (normal && tab == RECENTS && resumed) clearMissed();
+        if (normal && tab == RECENTS && resumed && (filter == 0 || filter == 1)) clearMissed();
     }
 
     // Telecom permits the current default dialer to acknowledge missed calls.
