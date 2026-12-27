@@ -30,7 +30,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Locale;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -38,7 +37,6 @@ final class HomeList extends BaseAdapter {
     private final MainActivity a;
     private final SharedPreferences favoriteNumbers;
     private final ArrayList<Supplier<View>> items = new ArrayList<>();
-    private static final int[] AVATARS = {0xffb6c8fe, 0xff0041a2, 0xff802b00, 0xff4b5d8c, BLUE, 0xffdfe2f3};
 
     HomeList(MainActivity activity) {
         a = activity;
@@ -117,7 +115,7 @@ final class HomeList extends BaseAdapter {
         if (a.data.contacts.isEmpty()) message("No contacts with phone numbers yet");
         String last = "";
         for (Entry e : a.data.contacts) {
-            String initial = initial(e.name);
+            String initial = AvatarColors.initial(e.name);
             if (!initial.equals(last)) {
                 items.add(() -> heading(initial, a.primary));
                 last = initial;
@@ -369,20 +367,22 @@ final class HomeList extends BaseAdapter {
         return row;
     }
 
-    private String initial(String name) {
-        if (name.isEmpty() || !Character.isLetter(name.codePointAt(0))) return "#";
-        return name.substring(0, name.offsetByCodePoints(0, 1)).toUpperCase(Locale.getDefault());
-    }
-
     private View avatar(Entry e, int size, boolean alert, boolean spam) {
-        int index = Math.floorMod(e.name.hashCode(), AVATARS.length);
         View avatar;
-        if (alert) avatar = a.image(spam ? R.drawable.ic_report : R.drawable.ic_call_missed, a.danger);
-        else if (e.id == 0) avatar = a.image(R.drawable.ic_person, a.selectedText);
-        else avatar = a.center(initial(e.name), size == 40 ? 17 : 26,
-                    index == 0 || index == 5 ? 0xff1c2e5b : WHITE, size == 40);
+        int background;
+        if (spam || (alert && e.id == 0)) {
+            avatar = a.image(spam ? R.drawable.ic_report : R.drawable.ic_call_missed, a.danger);
+            background = a.dangerBg;
+        } else if (e.id == 0) {
+            avatar = a.image(R.drawable.ic_person, a.selectedText);
+            background = a.selection;
+        } else {
+            String initial = AvatarColors.initial(e.name);
+            background = AvatarColors.background(initial);
+            avatar = a.center(initial, size == 40 ? 17 : 26, AvatarColors.foreground(background), size == 40);
+        }
         avatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        avatar.setBackground(a.shape(alert ? a.dangerBg : e.id == 0 ? a.selection : AVATARS[index], size));
+        avatar.setBackground(a.shape(background, size));
         return spam ? avatar : a.photos.avatar(a, avatar, e.photo, size);
     }
 

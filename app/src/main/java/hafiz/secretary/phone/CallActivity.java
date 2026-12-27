@@ -110,9 +110,12 @@ public final class CallActivity extends Page {
         body.addView(new View(this), grow(FILL, 0));
         String name = PhoneService.name(call), number = PhoneService.number(call);
         if (!keypad) {
-            TextView avatar = center(Character.isLetter(name.codePointAt(0))
-                    ? name.substring(0, name.offsetByCodePoints(0, 1)) : "#", 36, selectedText, false);
-            avatar.setBackground(shape(selection, 56));
+            String initial = AvatarColors.initial(name);
+            boolean useInitialColor = !initial.equals("#") && !number.isEmpty() && call.getChildren().isEmpty();
+            int background = useInitialColor ? AvatarColors.background(initial) : selection;
+            int foreground = useInitialColor ? AvatarColors.foreground(background) : selectedText;
+            TextView avatar = center(initial, 36, foreground, false);
+            avatar.setBackground(shape(background, 56));
             android.net.Uri photo = null;
             if (!number.isEmpty() && call.getChildren().isEmpty()) {
                 if (Build.VERSION.SDK_INT >= 34) photo = call.getDetails().getContactPhotoUri();
