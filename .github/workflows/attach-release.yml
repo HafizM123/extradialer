@@ -20,7 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum --check ExtraDialer-1.0.0.apk.sha256
-          echo '9a5065cc7364317383d783b8ae85d9332e1aa54043d25cdb18405730426c6099  ExtraDialer-1.0.0.apk' | sha256sum --check
+          echo 'a43e94527190adac8c2792e1604d0ebffd8d939136f8951d650da39a867f360f  ExtraDialer-1.0.0.apk' | sha256sum --check
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify ExtraDialer-1.0.0.apk
           test "$(gh api repos/$GH_REPO/releases/499556816 --jq '.draft and .tag_name == "v1.0.0" and .target_commitish == "960937edbd6ea20d1f08fb7fec2b52371852736f"')" = true
-          gh release upload v1.0.0 ExtraDialer-1.0.0.apk ExtraDialer-1.0.0.apk.sha256 ExtraDialer-screens.png
+          gh release upload v1.0.0 --clobber ExtraDialer-1.0.0.apk ExtraDialer-1.0.0.apk.sha256 ExtraDialer-screens.png
