@@ -64,9 +64,8 @@ public class ContactSaveTest {
         shadowOf(Looper.getMainLooper()).idle();
     }
 
-    @Test public void largestGoogleAddressBookWinsOverLastSaveAndDuplicateRawRows() throws Exception {
+    @Test public void largestGoogleAddressBookWinsWhenThereIsNoLastSave() throws Exception {
         shadowOf(app).grantPermissions(android.Manifest.permission.READ_CONTACTS);
-        app.getSharedPreferences("contacts", 0).edit().putString("lastGoogle", "a@example.invalid").apply();
         provider.people = new Object[][] {
                 {"a@example.invalid", 1L}, {"a@example.invalid", 1L}, {"a@example.invalid", 1L},
                 {selected.name, 2L}, {selected.name, 3L}
@@ -85,21 +84,39 @@ public class ContactSaveTest {
         }
     }
 
-    @Test public void tieUsesOnlyAnEligibleLastAccount() {
+    @Test public void aTieWithoutAnAvailableLastAccountRequiresAChoice() {
         shadowOf(AccountManager.get(app)).addAccount(selected);
-        assertNull(GoogleAccounts.dominant(app, null));
-        assertNull(GoogleAccounts.dominant(app, "absent@example.invalid"));
-        assertEquals(selected.name, GoogleAccounts.dominant(app, selected.name));
+        assertNull(GoogleAccounts.defaultAccount(app, null));
+        assertNull(GoogleAccounts.defaultAccount(app, "absent@example.invalid"));
+        assertEquals(selected.name, GoogleAccounts.defaultAccount(app, selected.name));
     }
 
-    @Test public void tiedAddressBooksIgnoreLastSaveToSmallerAccount() {
+    @Test public void lastSaveToSmallerAccountWinsEvenWhenOnlyVisibleInContacts() {
         shadowOf(app).grantPermissions(android.Manifest.permission.READ_CONTACTS);
         provider.people = new Object[][] {
                 {"a@example.invalid", 1L}, {"a@example.invalid", 2L},
                 {selected.name, 3L}, {selected.name, 4L}, {"c@example.invalid", 5L}
         };
-        assertNull(GoogleAccounts.dominant(app, "c@example.invalid"));
-        assertEquals(selected.name, GoogleAccounts.dominant(app, selected.name));
+        assertEquals("c@example.invalid", GoogleAccounts.defaultAccount(app, "c@example.invalid"));
+        assertEquals(selected.name, GoogleAccounts.defaultAccount(app, selected.name));
+    }
+
+    @Test public void editorPrefillsLastSaveAndFallsBackAfterAccountRemoval() throws Exception {
+        shadowOf(app).grantPermissions(android.Manifest.permission.READ_CONTACTS);
+        app.getSharedPreferences("contacts", 0).edit().putString("lastGoogle", selected.name).apply();
+        provider.people = new Object[][] {
+                {"a@example.invalid", 1L}, {"a@example.invalid", 2L}, {selected.name, 3L}
+        };
+        try (var controller = Robolectric.buildActivity(CreateActivity.class).setup()) {
+            drain();
+            assertNotNull(find(controller.get().getWindow().getDecorView(), "Google  ·  " + selected.name));
+        }
+        provider.people = new Object[][] {{"a@example.invalid", 1L}, {"a@example.invalid", 2L}};
+        try (var controller = Robolectric.buildActivity(CreateActivity.class).setup()) {
+            drain();
+            assertNotNull(find(controller.get().getWindow().getDecorView(), "Google  ·  a@example.invalid"));
+            assertEquals(0, provider.attempts);
+        }
     }
 
     @Test public void lateAccountSuggestionDoesNotOverrideManualChoice() throws Exception {

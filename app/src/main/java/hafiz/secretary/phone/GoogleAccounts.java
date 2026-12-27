@@ -18,7 +18,9 @@ final class GoogleAccounts {
 
     // Android can expose a contacts account through the provider while hiding it
     // from AccountManager until the system account picker has been used.
-    static String dominant(Context context, String last) {
+    static String defaultAccount(Context context, String last) {
+        if (last != null && available(context, last)) return last;
+
         Map<String, Set<Long>> people = new HashMap<>();
         if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
             try (Cursor rows = context.getContentResolver().query(RawContacts.CONTENT_URI,
@@ -43,8 +45,8 @@ final class GoogleAccounts {
             if (count > max) {
                 max = count;
                 best = entry.getKey();
-            } else if (count == max && !java.util.Objects.equals(best, last)) {
-                best = entry.getKey().equals(last) ? last : null;
+            } else if (count == max) {
+                best = null;
             }
         }
         return best;
@@ -62,6 +64,8 @@ final class GoogleAccounts {
                 + RawContacts.ACCOUNT_NAME + "=? AND " + RawContacts.DELETED + "=0",
                 new String[]{Directory.GOOGLE, target}, null)) {
             return rows != null && rows.moveToFirst();
+        } catch (RuntimeException unavailable) {
+            return false;
         }
     }
 }

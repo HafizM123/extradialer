@@ -75,7 +75,7 @@ public class EmulatorTest {
             assertEquals(1, matches.size());
             assertNotNull(matches.get(0).photo);
             assertNotNull(ContactPhotos.read(resolver, matches.get(0).photo));
-            assertEquals(account, GoogleAccounts.dominant(context, null));
+            assertEquals(account, GoogleAccounts.defaultAccount(context, null));
         } finally {
             resolver.delete(result[0].uri, null, null);
         }

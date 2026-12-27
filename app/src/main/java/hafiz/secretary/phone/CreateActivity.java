@@ -68,7 +68,7 @@ public final class CreateActivity extends Page {
             Context app = getApplicationContext();
             Directory.IO.execute(() -> {
                 String last = app.getSharedPreferences("contacts", MODE_PRIVATE).getString("lastGoogle", null);
-                String suggested = GoogleAccounts.dominant(app, last);
+                String suggested = GoogleAccounts.defaultAccount(app, last);
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing() || accountChosen || writing != null) return;
                     selected = suggested;
