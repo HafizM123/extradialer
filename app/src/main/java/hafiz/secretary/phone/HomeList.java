@@ -378,7 +378,7 @@ final class HomeList extends BaseAdapter {
             background = a.selection;
         } else {
             String initial = AvatarColors.initial(e.name);
-            background = AvatarColors.background(initial);
+            background = a.contactColors().background(e.id);
             avatar = a.center(initial, size == 40 ? 17 : 26, AvatarColors.foreground(background), size == 40);
         }
         avatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

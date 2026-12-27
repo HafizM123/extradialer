@@ -26,6 +26,14 @@ import android.widget.Toast;
 import java.util.function.Consumer;
 
 abstract class Page extends Activity {
+    private static AvatarColors contactColors;
+
+    AvatarColors contactColors() {
+        if (contactColors == null)
+            contactColors = new AvatarColors(getApplicationContext().getSharedPreferences("avatar_colors", MODE_PRIVATE));
+        return contactColors;
+    }
+
     final ContactPhotos photos = new ContactPhotos();
     static final int FILL = -1, WRAP = -2;
     static final int BLUE = 0xff0b57d0, GREEN = 0xff146c2e, RED = 0xffba1a1a, WHITE = Color.WHITE;

@@ -3,7 +3,11 @@ package hafiz.secretary.phone;
 import static android.telecom.Call.Details.*;
 import static android.telecom.CallAudioState.*;
 
+import android.Manifest;
 import android.app.AlertDialog;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.ContactsContract.PhoneLookup;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
@@ -33,6 +37,8 @@ public final class CallActivity extends Page {
     private boolean keypad;
     private Call displayed, tone;
     private String keys = "";
+    private String lookupNumber;
+    private long lookupId;
     private TextView digits;
     private final Runnable stopTone = () -> {
         if (tone != null) tone.stopDtmfTone();
@@ -74,12 +80,14 @@ public final class CallActivity extends Page {
 
     @Override protected void onResume() {
         super.onResume();
+        lookupNumber = null;
         PhoneService.screenChanged = this::render;
         render();
     }
 
     @Override protected void onPause() {
         PhoneService.screenChanged = null;
+        lookupNumber = null;
         handler.removeCallbacks(stopTone);
         stopTone.run();
         nearEar(false);
@@ -111,17 +119,18 @@ public final class CallActivity extends Page {
         String name = PhoneService.name(call), number = PhoneService.number(call);
         if (!keypad) {
             String initial = AvatarColors.initial(name);
-            boolean useInitialColor = !initial.equals("#") && !number.isEmpty() && call.getChildren().isEmpty();
-            int background = useInitialColor ? AvatarColors.background(initial) : selection;
-            int foreground = useInitialColor ? AvatarColors.foreground(background) : selectedText;
+            Uri photo = null;
+            long contactId = 0;
+            if (!number.isEmpty() && call.getChildren().isEmpty()) {
+                Uri lookup = PhoneLookup.CONTENT_FILTER_URI.buildUpon().appendPath(number).build();
+                contactId = contactId(number, lookup);
+                if (Build.VERSION.SDK_INT >= 34) photo = call.getDetails().getContactPhotoUri();
+                if (photo == null) photo = lookup;
+            }
+            int background = contactId == 0 ? selection : contactColors().background(contactId);
+            int foreground = contactId == 0 ? selectedText : AvatarColors.foreground(background);
             TextView avatar = center(initial, 36, foreground, false);
             avatar.setBackground(shape(background, 56));
-            android.net.Uri photo = null;
-            if (!number.isEmpty() && call.getChildren().isEmpty()) {
-                if (Build.VERSION.SDK_INT >= 34) photo = call.getDetails().getContactPhotoUri();
-                if (photo == null) photo = android.provider.ContactsContract.PhoneLookup.CONTENT_FILTER_URI
-                        .buildUpon().appendPath(number).build();
-            }
             body.addView(photos.avatar(this, avatar, photo, 96), margin(96, 96, 0, 14));
         }
         body.addView(center(name, keypad ? 22 : 30, ink, false), size(FILL, 46));
@@ -181,6 +190,27 @@ public final class CallActivity extends Page {
         }
         LinearLayout end = button(R.drawable.ic_call_end, "End call", RED, WHITE, call::disconnect);
         body.addView(end, margin(168, 62, 0, 18));
+    }
+
+    private long contactId(String number, Uri lookup) {
+        if (!granted(Manifest.permission.READ_CONTACTS)) return 0;
+        if (number.equals(lookupNumber)) return lookupId;
+        lookupNumber = number;
+        lookupId = 0;
+        Directory.IO.execute(() -> {
+            long id = 0;
+            try (Cursor rows = getContentResolver().query(lookup, new String[]{PhoneLookup._ID},
+                    null, null, null)) {
+                if (rows != null && rows.moveToFirst()) id = rows.getLong(0);
+            } catch (RuntimeException unavailable) { /* Keep the default avatar. */ }
+            long result = id;
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing() || !number.equals(lookupNumber)) return;
+                lookupId = result;
+                if (result != 0 && !keypad && PhoneService.current() != null) render();
+            });
+        });
+        return 0;
     }
 
     private void accounts(Call call) {

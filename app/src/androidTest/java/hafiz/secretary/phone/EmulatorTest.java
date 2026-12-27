@@ -75,6 +75,13 @@ public class EmulatorTest {
             assertEquals(1, matches.size());
             assertNotNull(matches.get(0).photo);
             assertNotNull(ContactPhotos.read(resolver, matches.get(0).photo));
+            var lookup = ContactsContract.PhoneLookup.CONTENT_FILTER_URI.buildUpon()
+                    .appendPath("+14155550123").build();
+            try (Cursor match = resolver.query(lookup, new String[]{ContactsContract.PhoneLookup._ID},
+                    null, null, null)) {
+                assertTrue(match.moveToFirst());
+                assertEquals(matches.get(0).id, match.getLong(0));
+            }
             assertEquals(account, GoogleAccounts.defaultAccount(context, null));
         } finally {
             resolver.delete(result[0].uri, null, null);
