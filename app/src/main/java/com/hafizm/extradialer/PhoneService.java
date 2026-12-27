@@ -207,11 +207,13 @@ public final class PhoneService extends InCallService {
                 .setContentTitle(label).setContentText(status(call))
                 .setSmallIcon(R.drawable.ic_call).setOngoing(true).setCategory(Notification.CATEGORY_CALL)
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true).setContentIntent(open);
-        if (incoming) b.setFullScreenIntent(open, true);
-        if (Build.VERSION.SDK_INT >= 31) {
+        // Telecom binds this service. It is not a foreground service, so Android
+        // requires a full-screen intent for CallStyle. Only ringing calls need one.
+        boolean fullScreen = incoming && (Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent());
+        if (fullScreen) b.setFullScreenIntent(open, true);
+        if (Build.VERSION.SDK_INT >= 31 && fullScreen) {
             Person who = new Person.Builder().setName(label).setImportant(true).build();
-            b.setStyle(incoming ? Notification.CallStyle.forIncomingCall(who, stop, answer)
-                    : Notification.CallStyle.forOngoingCall(who, stop));
+            b.setStyle(Notification.CallStyle.forIncomingCall(who, stop, answer));
         } else {
             b.addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_call_end),
                     incoming ? "Decline" : "End call", stop).build());
