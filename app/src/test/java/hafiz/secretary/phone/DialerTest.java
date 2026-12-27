@@ -1,4 +1,4 @@
-package com.hafizm.extradialer;
+package hafiz.secretary.phone;
 
 import static android.Manifest.permission.CALL_PHONE;
 import static android.Manifest.permission.READ_CALL_LOG;

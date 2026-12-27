@@ -1,4 +1,4 @@
-package com.hafizm.extradialer;
+package hafiz.secretary.phone;
 
 import android.content.ClipData;
 import android.content.ClipboardManager;

@@ -5,7 +5,7 @@ set -euo pipefail
   echo 'This suite requires an Android emulator.' >&2
   exit 1
 }
-package=com.hafizm.extradialer
+package=hafiz.secretary.phone
 out=app/build/reports/device
 mkdir -p "$out"
 adb install -r -t app/build/outputs/apk/debug/app-debug.apk
@@ -21,7 +21,7 @@ verify_run() {
 }
 # Exercise navigation and editing before permissions or the dialer role are granted.
 adb shell am instrument -w -r -e class "$package.DeviceTest" "$runner" | tee "$out/fresh.txt"
-verify_run "$out/fresh.txt" 2
+verify_run "$out/fresh.txt" 3
 if [[ $(adb shell getprop ro.build.version.sdk | tr -d '\r') -lt 29 ]]; then
   exit 0
 fi
@@ -31,7 +31,7 @@ adb shell telecom get-default-dialer | grep -F "$package"
 token="call-$RANDOM-$RANDOM"
 (
   for _ in {1..150}; do
-    if adb logcat -d -s ExtraDialerCheck:I | grep -F "ready-$token"; then
+    if adb logcat -d -s PhoneCheck:I | grep -F "ready-$token"; then
       adb emu gsm call 5550127
       exit
     fi

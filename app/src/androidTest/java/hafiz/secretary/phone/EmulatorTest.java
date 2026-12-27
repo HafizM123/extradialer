@@ -1,4 +1,4 @@
-package com.hafizm.extradialer;
+package hafiz.secretary.phone;
 
 import static androidx.test.platform.app.InstrumentationRegistry.getInstrumentation;
 import static org.junit.Assert.*;
@@ -119,7 +119,7 @@ public class EmulatorTest {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             String token = InstrumentationRegistry.getArguments().getString("incomingToken");
             assertNotNull(token);
-            android.util.Log.i("ExtraDialerCheck", "ready-" + token);
+            android.util.Log.i("PhoneCheck", "ready-" + token);
             Call incoming = await(Call.STATE_RINGING);
             assertTrue(PhoneService.number(incoming).endsWith("5550127"));
             notificationAction("Answer").send();

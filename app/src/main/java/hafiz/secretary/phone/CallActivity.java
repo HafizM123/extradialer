@@ -1,4 +1,4 @@
-package com.hafizm.extradialer;
+package hafiz.secretary.phone;
 
 import static android.telecom.Call.Details.*;
 import static android.telecom.CallAudioState.*;
@@ -48,7 +48,7 @@ public final class CallActivity extends Page {
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         PowerManager power = getSystemService(PowerManager.class);
         if (power.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
-            proximity = power.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "ExtraDialer:earpiece");
+            proximity = power.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "Phone:earpiece");
             proximity.setReferenceCounted(false);
         }
         keypad = saved == null ? getIntent().getBooleanExtra("keypad", false) : saved.getBoolean("pad");

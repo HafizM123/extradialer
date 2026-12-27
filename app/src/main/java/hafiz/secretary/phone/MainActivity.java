@@ -1,8 +1,8 @@
-package com.hafizm.extradialer;
+package hafiz.secretary.phone;
 
 import static android.Manifest.permission.*;
-import static com.hafizm.extradialer.Directory.Entry;
-import static com.hafizm.extradialer.Directory.Recent;
+import static hafiz.secretary.phone.Directory.Entry;
+import static hafiz.secretary.phone.Directory.Recent;
 
 import android.app.AlertDialog;
 import android.app.NotificationManager;

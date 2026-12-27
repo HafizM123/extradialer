@@ -1,8 +1,8 @@
-package com.hafizm.extradialer;
+package hafiz.secretary.phone;
 
 import static android.Manifest.permission.WRITE_CONTACTS;
-import static com.hafizm.extradialer.DialerTest.click;
-import static com.hafizm.extradialer.DialerTest.find;
+import static hafiz.secretary.phone.DialerTest.click;
+import static hafiz.secretary.phone.DialerTest.find;
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 

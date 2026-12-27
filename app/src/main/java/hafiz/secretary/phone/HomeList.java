@@ -1,9 +1,9 @@
-package com.hafizm.extradialer;
+package hafiz.secretary.phone;
 
 import static android.Manifest.permission.READ_CONTACTS;
-import static com.hafizm.extradialer.Directory.Entry;
-import static com.hafizm.extradialer.Directory.Recent;
-import static com.hafizm.extradialer.Page.*;
+import static hafiz.secretary.phone.Directory.Entry;
+import static hafiz.secretary.phone.Directory.Recent;
+import static hafiz.secretary.phone.Page.*;
 
 import android.app.AlertDialog;
 import android.content.Intent;
@@ -207,7 +207,7 @@ final class HomeList extends BaseAdapter {
     private void recents() {
         if (!a.isDefault()) {
             items.add(() -> prompt(R.drawable.ic_schedule, "Your calls in one place",
-                    "Set Extra Dialer as your phone app to see call history and answer incoming calls.",
+                    "Set this app as your default dialer to see call history and answer incoming calls.",
                     "Set as default", a::setup));
             return;
         }

@@ -1,10 +1,14 @@
-# Extra Dialer
+# Phone
 
 A native Android phone app for Android 8.0 and later. It uses Android Telecom for voice calls and the system Contacts Provider for phone numbers and favorites. It follows the supplied Pixel dialer designs and switches themes with Android.
 
+## Installing Phone
+
+The package is `hafiz.secretary.phone`. Android installs it alongside the old Extra Dialer package. Choose Phone as your default dialer and grant access again. Android contacts and call history remain on the device. App-specific settings and local spam flags stay with the old installation.
+
 ## Use the app
 
-1. Install the signed APK and open Extra Dialer. Choose **Set as default** to answer calls and show recent calls. Grant phone, call history, contacts and notification access for the corresponding features. On Android 14 and later, review **More options → Full-screen incoming calls** if calls only show a notification.
+1. Install the signed APK and open **Phone**. Choose **Set as default** to answer calls and show recent calls. Grant phone, call history, contacts and notification access for the corresponding features. On Android 14 and later, review **More options → Full-screen incoming calls** if calls only show a notification.
 2. Tap the blue keypad to dial. Hold **0** for +, **1** for voicemail, the number display to paste, or delete to clear. The SIM selector uses your phone's available calling accounts. If a selected line disappears, choose a replacement or explicitly return to the system default. Opening a phone link fills the keypad. Press **Call** to dial. A rejected number clears the keypad and disables redial until corrected or reopened. If the number changes during a permission prompt, tap Call again after reviewing it.
 3. In **Contacts → Create new contact**, choose a signed-in Google account, enter the name and number, and tap **Save to Google**. The app writes to that account on the phone. Android's Google Contacts sync adapter handles the upload when sync is enabled and connectivity is available. Use **Open device contact editor** for other accounts and fields.
 4. Use **Favorites → Add** to star a contact. Tap a tile to call or hold it to see options. Favorites with multiple numbers use the preferred number or ask you to choose. Tap a recent call to copy, message, save or block the number. The Spam filter shows blocked calls and numbers you mark on this device. Recents and frequent contacts use the latest 500 calls.

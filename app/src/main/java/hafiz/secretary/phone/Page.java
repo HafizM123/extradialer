@@ -1,4 +1,4 @@
-package com.hafizm.extradialer;
+package hafiz.secretary.phone;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;

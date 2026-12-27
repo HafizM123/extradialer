@@ -1,8 +1,11 @@
-package com.hafizm.extradialer;
+package hafiz.secretary.phone;
 
 import static org.junit.Assert.*;
 
+import android.content.Context;
 import android.content.Intent;
+import android.graphics.drawable.AdaptiveIconDrawable;
+import android.os.Build;
 import android.net.Uri;
 import android.view.View;
 import android.view.ViewGroup;
@@ -41,6 +44,21 @@ public class DeviceTest {
         View call = require(activity, "Call");
         while (!call.isClickable()) call = (View) call.getParent();
         assertTrue(call.performClick());
+    }
+
+    @Test public void launcherIdentityAndIcon() throws Exception {
+        Context app = ApplicationProvider.getApplicationContext();
+        var pm = app.getPackageManager();
+        assertEquals("hafiz.secretary.phone", app.getPackageName());
+        Intent launcher = pm.getLaunchIntentForPackage(app.getPackageName());
+        assertNotNull(launcher);
+        assertEquals(MainActivity.class.getName(), launcher.getComponent().getClassName());
+        var entry = pm.getActivityInfo(launcher.getComponent(), 0);
+        assertEquals("Phone", entry.loadLabel(pm).toString());
+        AdaptiveIconDrawable icon = (AdaptiveIconDrawable) app.getDrawable(entry.getIconResource());
+        assertNotNull(icon.getBackground());
+        assertNotNull(icon.getForeground());
+        if (Build.VERSION.SDK_INT >= 33) assertNotNull(icon.getMonochrome());
     }
 
     @Test public void deepLinkCanBeEditedWithoutCalling() {
